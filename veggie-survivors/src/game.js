@@ -17,10 +17,14 @@ let gameState = STATE_MENU;
 
 // Canvas sizing
 function resizeCanvas() {
-    const maxW = window.innerWidth - 40;
-    const maxH = window.innerHeight - 40;
-    canvas.width = Math.min(maxW, 1200);
-    canvas.height = Math.min(maxH, 800);
+    const dpr = window.devicePixelRatio || 1;
+    const displayWidth = Math.min(window.innerWidth - 40, 1200);
+    const displayHeight = Math.min(window.innerHeight - 40, 800);
+    canvas.style.width = displayWidth + 'px';
+    canvas.style.height = displayHeight + 'px';
+    canvas.width = Math.floor(displayWidth * dpr);
+    canvas.height = Math.floor(displayHeight * dpr);
+    ctx.scale(dpr, dpr);
 }
 resizeCanvas();
 window.addEventListener('resize', resizeCanvas);
@@ -49,6 +53,9 @@ let comboTimer = 0;
 let comboCount = 0;
 let comboMax = 0;
 let killsThisRun = 0;
+let highScore = parseInt(localStorage.getItem('veggieSurvivors_highScore') || '0');
+let totalDeaths = 0;
+let hpBarAnimValue = 1.0;
 
 // Input handling
 const keys = {};
@@ -73,6 +80,46 @@ canvas.addEventListener('click', (e) => {
     mouse.x = e.clientX - rect.left;
     mouse.y = e.clientY - rect.top;
     mouse.clicked = true;
+});
+
+// Touch controls for mobile
+let touchId = null;
+let touchStartX = 0;
+let touchStartY = 0;
+
+canvas.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    const touch = e.changedTouches[0];
+    touchId = touch.identifier;
+    touchStartX = touch.clientX;
+    touchStartY = touch.clientY;
+}, { passive: false });
+
+canvas.addEventListener('touchmove', (e) => {
+    e.preventDefault();
+    for (const touch of e.changedTouches) {
+        if (touch.identifier === touchId) {
+            const dx = touch.clientX - touchStartX;
+            const dy = touch.clientY - touchStartY;
+            const threshold = 10;
+            keys['KeyW'] = dy < -threshold;
+            keys['KeyS'] = dy > threshold;
+            keys['KeyA'] = dx < -threshold;
+            keys['KeyD'] = dx > threshold;
+        }
+    }
+}, { passive: false });
+
+canvas.addEventListener('touchend', (e) => {
+    for (const touch of e.changedTouches) {
+        if (touch.identifier === touchId) {
+            touchId = null;
+            keys['KeyW'] = false;
+            keys['KeyS'] = false;
+            keys['KeyA'] = false;
+            keys['KeyD'] = false;
+        }
+    }
 });
 
 // Initialize game
@@ -101,6 +148,7 @@ function initGame() {
     levelUpFlash = 0;
     explosionFlash = 0;
     damageFlash = 0;
+    hpBarAnimValue = 1.0;
     environmentIndex = 0;
     currentEnvironment = ENVIRONMENTS[0];
     selectedUpgradeIndex = -1;
@@ -219,6 +267,10 @@ function update(timestamp) {
             timer += dt;
             groundPatternOffset += dt * 20;
 
+            // Smooth HP bar transition
+            const targetHpRatio = player.hp / player.maxHealth;
+            hpBarAnimValue += (targetHpRatio - hpBarAnimValue) * 0.1;
+
             // Combo timer decay
             if (comboTimer > 0) {
                 comboTimer -= dt;
@@ -323,6 +375,11 @@ function update(timestamp) {
             // Check game over
             if (!player.alive) {
                 spawnPlayerDeathParticles(player.x, player.y);
+                totalDeaths++;
+                if (score > highScore) {
+                    highScore = score;
+                    localStorage.setItem('veggieSurvivors_highScore', highScore.toString());
+                }
                 gameState = STATE_GAMEOVER;
             }
             break;
@@ -431,22 +488,30 @@ function drawMenu() {
     ctx.fill();
     ctx.restore();
 
-    // Start prompt
-    const blink = Math.sin(menuPulse * 3) > 0;
-    if (blink) {
-        ctx.fillStyle = '#fff';
-        ctx.font = 'bold 24px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('Click anywhere to start', canvas.width / 2, canvas.height * 0.85);
-    }
-
     // Instructions
     ctx.fillStyle = '#aaa';
     ctx.font = '14px sans-serif';
-    ctx.fillText('WASD / Arrow Keys to move  |  Weapons fire automatically', canvas.width / 2, canvas.height * 0.95);
+    ctx.fillText('WASD / Arrow Keys to move  |  Weapons fire automatically', canvas.width / 2, canvas.height * 0.88);
 
-    // Handle click
-    if (mouse.clicked) {
+    // Play button
+    const btnW = 160, btnH = 44;
+    const btnX = canvas.width / 2 - btnW / 2;
+    const btnY = canvas.height / 2 - btnH / 2 + 40;
+    const isHover = mouse.x > btnX && mouse.x < btnX + btnW && mouse.y > btnY && mouse.y < btnY + btnH;
+    ctx.fillStyle = isHover ? '#5a9e6f' : '#3d7a52';
+    ctx.strokeStyle = '#7dce82';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(btnX, btnY, btnW, btnH, 12);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 18px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('PLAY', canvas.width / 2, canvas.height / 2 + 9);
+
+    // Handle click - only inside button
+    if (mouse.clicked && mouse.x > btnX && mouse.x < btnX + btnW && mouse.y > btnY && mouse.y < btnY + btnH) {
         startGame();
     }
 }
@@ -786,7 +851,7 @@ function drawUI() {
     const hpBarY = canvas.height - 35;
     const hpBarW = 200;
     const hpBarH = 16;
-    const hpRatio = player.hp / player.maxHealth;
+    const hpRatio = hpBarAnimValue;
     ctx.fillStyle = 'rgba(0,0,0,0.6)';
     ctx.fillRect(hpBarX - 2, hpBarY - 2, hpBarW + 4, hpBarH + 4);
     ctx.fillStyle = '#333';
@@ -810,6 +875,14 @@ function drawUI() {
     ctx.strokeStyle = 'rgba(255,255,255,0.2)';
     ctx.lineWidth = 1;
     ctx.strokeRect(hpBarX, hpBarY, hpFillW, hpBarH);
+    // Regen indicator
+    if (player.regenTimer >= 3) {
+        ctx.fillStyle = '#4eff4e';
+        ctx.font = '10px sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText('💚', hpBarX - 24, hpBarY + 13);
+    }
+
     ctx.fillStyle = '#fff';
     ctx.font = '11px sans-serif';
     ctx.textAlign = 'center';
@@ -1079,17 +1152,34 @@ function drawGameOver() {
         .join(', ') || 'None';
     ctx.fillText(`Weapons: ${weaponStr}`, canvas.width / 2, canvas.height / 2 + 60);
 
+    // Death details
+    ctx.fillStyle = '#aaa';
+    ctx.font = '14px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`Time: ${formatTime(timer)}`, canvas.width / 2, canvas.height / 2 + 100);
+    ctx.fillText(`Level: ${player.level}`, canvas.width / 2, canvas.height / 2 + 118);
+    ctx.fillText(`Kills: ${killsThisRun}`, canvas.width / 2, canvas.height / 2 + 136);
+
     // Restart prompt
     const blink = Math.sin(menuPulse * 3) > 0;
     if (blink) {
         ctx.fillStyle = '#ffd700';
         ctx.font = 'bold 20px sans-serif';
-        ctx.fillText('Click to restart', canvas.width / 2, canvas.height / 2 + 120);
+        ctx.fillText('Click to restart', canvas.width / 2, canvas.height / 2 + 170);
     }
 
     if (mouse.clicked) {
         startGame();
     }
+
+    // High score + deaths
+    ctx.fillStyle = '#ffd700';
+    ctx.font = 'bold 16px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`Best: ${highScore}`, canvas.width / 2, canvas.height / 2 + 190);
+    ctx.fillStyle = '#aaa';
+    ctx.font = '13px sans-serif';
+    ctx.fillText(`Deaths: ${totalDeaths}`, canvas.width / 2, canvas.height / 2 + 212);
 }
 
 // Initialize and start
