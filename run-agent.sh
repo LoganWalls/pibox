@@ -86,6 +86,12 @@ ensure_proxy "$WEB_PROXY" \
   -N
 docker network connect "$INTERNAL" "$WEB_PROXY" 2>/dev/null || true
 
+# Per-workspace tools volume keyed by the absolute path of $PWD so each
+# project keeps its own dependency caches & global installs across sessions
+# without sharing state with other projects.
+WORKSPACE_HASH=$(printf '%s' "$PWD" | shasum -a 256 | cut -c1-12)
+TOOLS_VOLUME="pi-tools-${WORKSPACE_HASH}"
+
 docker run -it --rm \
   --network "$INTERNAL" \
   -e HTTP_PROXY="http://${WEB_PROXY}:3128" \
@@ -95,12 +101,20 @@ docker run -it --rm \
   -e NO_PROXY="${LLM_PROXY},${TYR_PROXY},localhost,127.0.0.1" \
   -e no_proxy="${LLM_PROXY},${TYR_PROXY},localhost,127.0.0.1" \
   -e HOME=/root \
-  -e NPM_CONFIG_PREFIX=/root/.pi/npm-global \
-  -e NPM_CONFIG_CACHE=/root/.pi/npm-cache \
-  -e PATH=/root/.pi/npm-global/bin:/bin:/usr/bin \
+  -e NPM_CONFIG_PREFIX=/root/.tools/npm-global \
+  -e NPM_CONFIG_CACHE=/root/.tools/npm-cache \
+  -e XDG_DATA_HOME=/root/.tools/xdg/data \
+  -e XDG_STATE_HOME=/root/.tools/xdg/state \
+  -e XDG_CACHE_HOME=/root/.tools/xdg/cache \
+  -e XDG_CONFIG_HOME=/root/.tools/xdg/config \
+  -e PNPM_HOME=/root/.tools/pnpm-global \
+  -e PATH=/root/.tools/pnpm-global:/root/.tools/npm-global/bin:/bin:/usr/bin \
   --read-only \
   --tmpfs /tmp:size=512m \
   --tmpfs /run:size=64m \
+  --tmpfs /root/.local:size=64m \
+  --tmpfs /root/.cache:size=64m \
+  --tmpfs /root/.config:size=16m \
   --cap-drop=ALL \
   --security-opt=no-new-privileges \
   --pids-limit=512 \
@@ -108,4 +122,5 @@ docker run -it --rm \
   --cpus=4 \
   -v "$PWD":/workspace:cached \
   -v pi-state:/root/.pi \
+  -v "${TOOLS_VOLUME}":/root/.tools \
   "$PI_IMAGE" "$@"
