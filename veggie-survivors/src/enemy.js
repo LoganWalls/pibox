@@ -294,12 +294,12 @@ export class Enemy {
         this.name = def.name;
         this.size = def.size;
         this.baseHp = def.baseHp;
-        this.hp = def.baseHp * (1 + level * 0.3);
+        this.hp = def.baseHp * (1 + level * 0.1);
         this.maxHp = this.hp;
         this.baseSpeed = def.baseSpeed;
-        this.speed = def.baseSpeed * (1 + level * 0.05);
+        this.speed = def.baseSpeed * (1 + level * 0.03);
         this.baseDamage = def.baseDamage;
-        this.damage = def.baseDamage * (1 + level * 0.2);
+        this.damage = def.baseDamage * (1 + level * 0.1);
         this.baseXP = def.baseXP;
         this.xp = Math.floor(this.baseXP * (1 + level * 0.15));
         this.color = def.color;
@@ -342,6 +342,7 @@ export class Enemy {
         }
         this.wobble += dt * 5;
         this.hitFlash = Math.max(0, this.hitFlash - dt);
+        this.stunFlash = Math.max(0, (this.stunFlash || 0) - dt);
     }
 
     draw(ctx) {
@@ -360,6 +361,30 @@ export class Enemy {
             ctx.beginPath();
             ctx.arc(drawX, drawY, drawSize * 1.6, 0, Math.PI * 2);
             ctx.fill();
+        }
+
+        // Boss (Crown) visual dominance
+        if (this.type === 'crown') {
+            ctx.save();
+            ctx.strokeStyle = `rgba(255,215,0,${0.3 + 0.3 * Math.sin(Date.now() / 300)})`;
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.arc(drawX, drawY, drawSize * 2, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+            ctx.save();
+            ctx.font = 'bold 11px sans-serif';
+            ctx.fillStyle = '#ffd700';
+            ctx.textAlign = 'center';
+            ctx.fillText('Royal Caterpillar', drawX, drawY - drawSize - 10);
+            ctx.restore();
+        }
+
+        // Stun flash indicator
+        if (this.stunFlash > 0) {
+            ctx.font = '12px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('💫', drawX, drawY - drawSize - 8);
         }
 
         drawFn(ctx, drawX, drawY, drawSize, this.angle, col, colDark);

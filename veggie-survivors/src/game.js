@@ -1,6 +1,6 @@
 import { Player } from './player.js';
 import { Enemy, getEnemyTypeForLevel } from './enemy.js';
-import { Weapon, updateWeapons, updateProjectiles, updateEnemies, updateXpGems, updateExplosions, updateParticles, spawnXpGem, spawnParticles, spawnDeathParticles, spawnHitSparks, spawnGemSparkle, spawnPlayerDeathParticles, spawnFloatingText, floatingTexts, updateBeams, setScore, projectiles, beamCollisions, xpGems, explosions, particleEffects, score, totalKills, enemies } from './weapons.js';
+import { Weapon, updateWeapons, updateProjectiles, updateEnemies, updateXpGems, updateExplosions, updateParticles, spawnXpGem, spawnParticles, spawnDeathParticles, spawnHitSparks, spawnGemSparkle, spawnPlayerDeathParticles, spawnFloatingText, floatingTexts, updateBeams, setScore, projectiles, beamCollisions, xpGems, explosions, particleEffects, score, totalKills, enemies, ambientParticles, updateAmbientParticles, spawnAmbientParticles } from './weapons.js';
 import { generateUpgradeOptions, isLevelUpScreenVisible, hideLevelUpScreen, getAvailableUpgrades, applyUpgrade } from './upgrades.js';
 import { ENEMY_TYPES, XP_TABLE, ENVIRONMENTS, WORLD_SIZE, ENEMY_SPAWN_MARGIN, WEAPON_DEFS, SCREEN_SHAKE_INTENSITY, SCREEN_SHAKE_DURATION } from './consts.js';
 import { Projectile } from './projectile.js';
@@ -142,6 +142,7 @@ function initGame() {
     spawnInterval = 2.0;
     setScore(0);
     killsThisRun = 0;
+    spawnAmbientParticles();
     comboCount = 0;
     comboMax = 0;
     comboTimer = 0;
@@ -266,6 +267,7 @@ function update(timestamp) {
             gameTime += dt;
             timer += dt;
             groundPatternOffset += dt * 20;
+            updateAmbientParticles(dt);
 
             // Smooth HP bar transition
             const targetHpRatio = player.hp / player.maxHealth;
@@ -374,13 +376,20 @@ function update(timestamp) {
 
             // Check game over
             if (!player.alive) {
-                spawnPlayerDeathParticles(player.x, player.y);
-                totalDeaths++;
-                if (score > highScore) {
-                    highScore = score;
-                    localStorage.setItem('veggieSurvivors_highScore', highScore.toString());
+                if (player.deathAnimTimer === undefined || player.deathAnimTimer <= 0) {
+                    player.deathAnimTimer = 0.8;
+                    player.isDead = true;
                 }
-                gameState = STATE_GAMEOVER;
+                player.deathAnimTimer -= dt;
+                if (player.deathAnimTimer <= 0) {
+                    spawnPlayerDeathParticles(player.x, player.y);
+                    totalDeaths++;
+                    if (score > highScore) {
+                        highScore = score;
+                        localStorage.setItem('veggieSurvivors_highScore', highScore.toString());
+                    }
+                    gameState = STATE_GAMEOVER;
+                }
             }
             break;
 
@@ -734,6 +743,21 @@ function drawGame() {
     ctx.lineWidth = 4;
     ctx.strokeRect(0, 0, WORLD_SIZE, WORLD_SIZE);
 
+    // Ambient world particles
+    ctx.save();
+    for (const p of ambientParticles) {
+        const screenX = p.x - camX;
+        const screenY = p.y - camY;
+        if (screenX >= -20 && screenX <= canvas.width + 20 && screenY >= -20 && screenY <= canvas.height + 20) {
+            ctx.globalAlpha = p.alpha;
+            ctx.fillStyle = p.color;
+            ctx.beginPath();
+            ctx.arc(screenX, screenY, p.size, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    }
+    ctx.restore();
+
     ctx.restore(); // camera
     ctx.restore(); // screen shake
 
@@ -795,7 +819,7 @@ function drawUI() {
     ctx.fillStyle = '#aaa';
     ctx.font = '11px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(`☠ ${killsThisRun}`, canvas.width / 2, padding + 40);
+    ctx.fillText(`☠ ${totalKills}`, canvas.width / 2, padding + 40);
 
     // Time warning text at 1:00, 2:00, 3:00
     const warningMin = Math.floor(timer / 60);

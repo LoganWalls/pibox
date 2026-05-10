@@ -122,6 +122,35 @@ export class Player {
     }
 
     draw(ctx) {
+        // Death animation - tumbling dead sprite
+        if (this.deathAnimTimer > 0) {
+            ctx.save();
+            ctx.translate(this.x, this.y);
+            const tumbleAngle = Date.now() / 80;
+            ctx.rotate(tumbleAngle);
+            const s = this.size;
+            // Dead carrot body (tipped over, no face)
+            ctx.fillStyle = '#e74c3c';
+            ctx.beginPath();
+            ctx.ellipse(0, 0, s, s * 1.3, 0.3, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#ff6b35';
+            ctx.beginPath();
+            ctx.ellipse(-s * 0.1, -s * 0.1, s * 0.5, s * 0.7, 0.3, 0, Math.PI * 2);
+            ctx.fill();
+            // Simple X eyes
+            ctx.strokeStyle = '#333';
+            ctx.lineWidth = 2;
+            const eyeY = -s * 0.2;
+            ctx.beginPath();
+            ctx.moveTo(-s * 0.25 - s * 0.08, eyeY - s * 0.08); ctx.lineTo(-s * 0.25 + s * 0.08, eyeY + s * 0.08);
+            ctx.moveTo(-s * 0.25 - s * 0.08, eyeY + s * 0.08); ctx.lineTo(-s * 0.25 + s * 0.08, eyeY - s * 0.08);
+            ctx.moveTo(s * 0.25 - s * 0.08, eyeY - s * 0.08); ctx.lineTo(s * 0.25 + s * 0.08, eyeY + s * 0.08);
+            ctx.moveTo(s * 0.25 - s * 0.08, eyeY + s * 0.08); ctx.lineTo(s * 0.25 + s * 0.08, eyeY - s * 0.08);
+            ctx.stroke();
+            ctx.restore();
+            return;
+        }
         if (!this.alive) return;
         const x = this.x;
         const y = this.y;
