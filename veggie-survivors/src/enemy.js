@@ -353,6 +353,15 @@ export class Enemy {
         const drawFn = enemyDrawFns[this.type.toLowerCase()] || enemyDrawFns.caterpillar;
         const col = this.hitFlash > 0 ? '#ffffff' : this.color;
         const colDark = this.hitFlash > 0 ? '#ffcccc' : this.colorDark;
+
+        // Hit flash glow
+        if (this.hitFlash > 0) {
+            ctx.fillStyle = `rgba(255,255,255,${this.hitFlash * 4})`;
+            ctx.beginPath();
+            ctx.arc(drawX, drawY, drawSize * 1.6, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
         drawFn(ctx, drawX, drawY, drawSize, this.angle, col, colDark);
 
         // HP bar

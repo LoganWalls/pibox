@@ -1,8 +1,8 @@
 import { Player } from './player.js';
 import { Enemy, getEnemyTypeForLevel } from './enemy.js';
-import { Weapon, updateWeapons, updateProjectiles, updateEnemies, updateXpGems, updateExplosions, updateParticles, spawnXpGem, spawnParticles, spawnDeathParticles, spawnHitSparks, spawnGemSparkle, spawnPlayerDeathParticles, spawnFloatingText, floatingTexts, updateBeams, setScore, projectiles, beamCollisions, xpGems, explosions, particleEffects, score, enemies } from './weapons.js';
+import { Weapon, updateWeapons, updateProjectiles, updateEnemies, updateXpGems, updateExplosions, updateParticles, spawnXpGem, spawnParticles, spawnDeathParticles, spawnHitSparks, spawnGemSparkle, spawnPlayerDeathParticles, spawnFloatingText, floatingTexts, updateBeams, setScore, projectiles, beamCollisions, xpGems, explosions, particleEffects, score, totalKills, enemies } from './weapons.js';
 import { generateUpgradeOptions, isLevelUpScreenVisible, hideLevelUpScreen, getAvailableUpgrades, applyUpgrade } from './upgrades.js';
-import { ENEMY_TYPES, XP_TABLE, ENVIRONMENTS, WORLD_SIZE, ENEMY_SPAWN_MARGIN, WEAPON_DEFS, SCREEN_SHAKE_INTENSITY } from './consts.js';
+import { ENEMY_TYPES, XP_TABLE, ENVIRONMENTS, WORLD_SIZE, ENEMY_SPAWN_MARGIN, WEAPON_DEFS, SCREEN_SHAKE_INTENSITY, SCREEN_SHAKE_DURATION } from './consts.js';
 import { Projectile } from './projectile.js';
 
 const canvas = document.getElementById('gameCanvas');
@@ -42,6 +42,13 @@ let groundPatternOffset = 0;
 let spawnQueue = [];
 let timeWarningsShown = {};
 let levelUpPulse = 0;
+let levelUpFlash = 0;
+let explosionFlash = 0;
+let damageFlash = 0;
+let comboTimer = 0;
+let comboCount = 0;
+let comboMax = 0;
+let killsThisRun = 0;
 
 // Input handling
 const keys = {};
@@ -49,6 +56,13 @@ const mouse = { x: 0, y: 0, clicked: false };
 
 document.addEventListener('keydown', (e) => {
     keys[e.code] = true;
+    // Level-up keyboard shortcuts (1, 2, 3)
+    if (gameState === STATE_LEVELUP) {
+        if (e.code === 'Digit1' || e.code === 'Numpad1') selectUpgrade(0);
+        else if (e.code === 'Digit2' || e.code === 'Numpad2') selectUpgrade(1);
+        else if (e.code === 'Digit3' || e.code === 'Numpad3') selectUpgrade(2);
+        else return;
+    }
     e.preventDefault();
 });
 document.addEventListener('keyup', (e) => {
@@ -80,6 +94,13 @@ function initGame() {
     spawnTimer = 0;
     spawnInterval = 2.0;
     setScore(0);
+    killsThisRun = 0;
+    comboCount = 0;
+    comboMax = 0;
+    comboTimer = 0;
+    levelUpFlash = 0;
+    explosionFlash = 0;
+    damageFlash = 0;
     environmentIndex = 0;
     currentEnvironment = ENVIRONMENTS[0];
     selectedUpgradeIndex = -1;
@@ -103,6 +124,7 @@ function handleLevelUp() {
     const options = generateUpgradeOptions(player);
     gameState = STATE_LEVELUP;
     selectedUpgradeIndex = -1;
+    levelUpFlash = 0.35;
 }
 
 function selectUpgrade(index) {
@@ -116,13 +138,29 @@ function selectUpgrade(index) {
         case 'weaponUpgrade':
             const existingWeapon = player.weapons.find(w => w.id === WEAPON_DEFS[effect.weaponId].id);
             if (existingWeapon) {
-                existingWeapon.level = effect.amount;
+                existingWeapon.level += 1;
                 existingWeapon.damage *= 1.3;
                 existingWeapon.currentCooldown = 0;
+                player.inventory[effect.weaponId] = existingWeapon.level;
+                // Floating "Level Up!" text
+                spawnFloatingText(
+                    existingWeapon.playerX,
+                    existingWeapon.playerY - 40,
+                    `${WEAPON_DEFS[effect.weaponId].name} ⬆`,
+                    WEAPON_DEFS[effect.weaponId].color || '#ffd700',
+                    16
+                );
             }
             break;
         case 'mutation':
             player.upgrades[effect.stat] = (player.upgrades[effect.stat] || 0) + effect.amount;
+            spawnFloatingText(
+                player.x,
+                player.y - 30,
+                `${options[index].name} ⬆`,
+                '#ffd700',
+                14
+            );
             break;
     }
 
@@ -179,6 +217,15 @@ function update(timestamp) {
         case STATE_PLAYING:
             gameTime += dt;
             timer += dt;
+            groundPatternOffset += dt * 20;
+
+            // Combo timer decay
+            if (comboTimer > 0) {
+                comboTimer -= dt;
+                if (comboTimer <= 0) {
+                    comboCount = 0;
+                }
+            }
 
             // Environment transitions
             if (gameTime >= 180 && environmentIndex < 1) {
@@ -219,11 +266,18 @@ function update(timestamp) {
             updateWeapons(dt, player);
 
             // Update enemies
-            updateEnemies(dt, player);
+            const enemyKills = updateEnemies(dt, player);
+            if (enemyKills > 0) {
+                killsThisRun += enemyKills;
+                comboCount += enemyKills;
+                comboTimer = 3;
+                comboMax = Math.max(comboMax, comboCount);
+            }
 
             // Screen shake from player taking damage
             if (player.hurtFlash > 0.2 && screenShake <= 0) {
                 screenShake = 0.15;
+                damageFlash = 0.3;
             }
 
             // Update projectiles
@@ -244,6 +298,7 @@ function update(timestamp) {
             // Screen shake from explosions
             if (explosions.length > 0 && screenShake <= 0) {
                 screenShake = SCREEN_SHAKE_DURATION;
+                explosionFlash = 0.12;
             }
 
             // Time warnings at 1:00, 2:00, 3:00
@@ -419,11 +474,15 @@ function drawGame() {
     ctx.fillStyle = env.bg;
     ctx.fillRect(0, 0, WORLD_SIZE, WORLD_SIZE);
 
-    // Ground texture
+    // Ground texture (only visible region)
     ctx.fillStyle = env.bgDark;
     const gridSize = 60;
-    for (let x = 0; x < WORLD_SIZE; x += gridSize) {
-        for (let y = 0; y < WORLD_SIZE; y += gridSize) {
+    const startX = Math.max(0, Math.floor(camX / gridSize) * gridSize);
+    const endX = Math.min(WORLD_SIZE, camX + canvas.width + gridSize);
+    const startY = Math.max(0, Math.floor(camY / gridSize) * gridSize);
+    const endY = Math.min(WORLD_SIZE, camY + canvas.height + gridSize);
+    for (let x = startX; x < endX; x += gridSize) {
+        for (let y = startY; y < endY; y += gridSize) {
             if ((Math.floor(x / gridSize) + Math.floor(y / gridSize)) % 2 === 0) {
                 ctx.fillRect(x + 1, y + 1, gridSize - 2, gridSize - 2);
             }
@@ -613,6 +672,21 @@ function drawGame() {
     ctx.restore(); // camera
     ctx.restore(); // screen shake
 
+    // Damage flash overlay (red tint)
+    if (damageFlash > 0) {
+        const flashAlpha = damageFlash * 0.35;
+        ctx.fillStyle = `rgba(255,30,30,${flashAlpha})`;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        damageFlash -= dt;
+    }
+
+    // Explosion flash overlay (white/golden burst)
+    if (explosionFlash > 0) {
+        ctx.fillStyle = `rgba(255,240,180,${explosionFlash})`;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        explosionFlash -= dt * 2;
+    }
+
     // Draw UI
     drawUI();
 }
@@ -627,6 +701,36 @@ function drawUI() {
     ctx.font = 'bold 18px monospace';
     ctx.textAlign = 'center';
     ctx.fillText(formatTime(timer), canvas.width / 2, padding + 16);
+
+    // Combo counter
+    if (comboCount > 1 && comboTimer > 0) {
+        const comboAlpha = Math.min(1, comboTimer);
+        ctx.save();
+        ctx.globalAlpha = comboAlpha;
+        ctx.fillStyle = '#ffd700';
+        ctx.font = 'bold 16px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(`${comboCount}x Combo`, canvas.width / 2 + 70, padding + 16);
+        // Combo timer bar
+        const barW = 40;
+        const barH = 3;
+        const comboBarX = canvas.width / 2 + 70 - barW / 2;
+        const comboBarY = padding + 24;
+        ctx.fillStyle = 'rgba(0,0,0,0.4)';
+        ctx.fillRect(comboBarX, comboBarY, barW, barH);
+        ctx.fillStyle = '#ffd700';
+        ctx.fillRect(comboBarX, comboBarY, barW * (comboTimer / 3), barH);
+        ctx.globalAlpha = 1;
+        ctx.restore();
+    }
+
+    // Kills display
+    ctx.fillStyle = 'rgba(0,0,0,0.4)';
+    ctx.fillRect(canvas.width / 2 - 25, padding + 28, 50, 18);
+    ctx.fillStyle = '#aaa';
+    ctx.font = '11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`☠ ${killsThisRun}`, canvas.width / 2, padding + 40);
 
     // Time warning text at 1:00, 2:00, 3:00
     const warningMin = Math.floor(timer / 60);
@@ -783,9 +887,72 @@ function drawUI() {
     ctx.strokeStyle = 'rgba(255,0,0,0.3)';
     ctx.lineWidth = 2;
     ctx.strokeRect(margin, margin, canvas.width - margin * 2, canvas.height - margin * 2);
+
+    // Off-screen enemy arrows
+    ctx.save();
+    const arrowPadding = 15;
+    const arrowSize = 8;
+    ctx.fillStyle = 'rgba(255,100,100,0.7)';
+    for (const e of enemies) {
+        if (!e.alive) continue;
+        const screenX = e.x - camX;
+        const screenY = e.y - camY;
+        // Only draw arrows for enemies significantly outside the camera
+        if (screenX > -50 && screenX < canvas.width + 50 && screenY > -50 && screenY < canvas.height + 50) continue;
+
+        // Calculate angle from player to enemy
+        const angle = Math.atan2(e.y - player.y, e.x - player.x);
+
+        // Position arrow at the edge
+        let ax, ay;
+        const edgeDist = 25;
+        const cos = Math.cos(angle);
+        const sin = Math.sin(angle);
+
+        // Determine which edge to place the arrow on
+        const dx = e.x - player.x;
+        const dy = e.y - player.y;
+        const absDx = Math.abs(dx);
+        const absDy = Math.abs(dy);
+        const halfW = canvas.width / 2;
+        const halfH = canvas.height / 2;
+
+        if (absDx / halfW > absDy / halfH) {
+            // Horizontal edge
+            ax = player.x > canvas.width / 2 ? canvas.width - arrowPadding : arrowPadding;
+            ay = canvas.height / 2 + (dy / halfH) * halfH * 0.7;
+            ay = Math.max(arrowPadding + arrowSize, Math.min(canvas.height - arrowPadding - arrowSize, ay));
+        } else {
+            // Vertical edge
+            ax = canvas.width / 2 + (dx / halfW) * halfW * 0.7;
+            ax = Math.max(arrowPadding + arrowSize, Math.min(canvas.width - arrowPadding - arrowSize, ax));
+            ay = player.y > canvas.height / 2 ? canvas.height - arrowPadding : arrowPadding;
+        }
+
+        // Draw arrow pointing toward enemy
+        ctx.save();
+        ctx.translate(ax, ay);
+        ctx.rotate(angle);
+        ctx.beginPath();
+        ctx.moveTo(arrowSize, 0);
+        ctx.lineTo(-arrowSize / 2, -arrowSize / 2);
+        ctx.lineTo(-arrowSize / 2, arrowSize / 2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+    }
+    ctx.restore();
 }
 
 function drawLevelUpScreen() {
+    // Level-up golden flash
+    if (levelUpFlash > 0) {
+        const alpha = levelUpFlash;
+        ctx.fillStyle = `rgba(255,215,0,${alpha})`;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        levelUpFlash -= 0.016;
+    }
+
     // Overlay
     ctx.fillStyle = 'rgba(0,0,0,0.7)';
     ctx.fillRect(0, 0, canvas.width, canvas.height);

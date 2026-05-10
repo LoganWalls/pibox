@@ -4,8 +4,8 @@
   "type": "module",
   "description": "A vegetable-themed Vampire Survivors clone",
   "scripts": {
-    "dev": "npx -y http-server . -p 3000 -c-1",
-    "start": "npx -y http-server . -p 3000 -c-1"
+    "dev": "node server.js",
+    "start": "node server.js"
   },
   "keywords": [],
   "author": "",

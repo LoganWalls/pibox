@@ -1,4 +1,4 @@
-import { COLORS, PLAYER_SIZE, PLAYER_SPEED, MAX_HEALTH, WORLD_SIZE, HP_REGEN_RATE, XP_TABLE } from './consts.js';
+import { COLORS, PLAYER_SIZE, PLAYER_SPEED, MAX_HEALTH, WORLD_SIZE, HP_REGEN_RATE, XP_TABLE, WEAPON_DEFS } from './consts.js';
 
 export class Player {
     constructor(x, y) {
@@ -28,9 +28,10 @@ export class Player {
     getCurrentWeaponStats(type) {
         const baseLevel = this.inventory[type] || 0;
         if (baseLevel === 0) return null;
-        let damage = 10;
-        let cooldown = 2;
-        let speed = 5;
+        const def = WEAPON_DEFS[type];
+        let damage = def.damage;
+        let cooldown = def.cooldown;
+        let speed = def.speed;
         let area = 1;
         let pierce = 1;
         let poisonDmg = 0;

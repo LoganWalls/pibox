@@ -23,6 +23,7 @@ export class Weapon {
         this.beamAngleDir = 1;
         this.onionRadius = 0;
         this.onionAngle = 0;
+        this._lastHitTime = 0;
     }
 
     getStats() {
@@ -43,7 +44,7 @@ export class Weapon {
 
     update(dt, stats) {
         const areaMult = stats.area;
-        const cdMult = 1;
+        const cdMult = this.cooldown / stats.cooldown;
         this.area = areaMult;
         this.lastStats = stats;
 
@@ -173,6 +174,8 @@ export class Weapon {
     }
 
     _garlicShieldHit(stats) {
+        this._lastHitTime += stats.cooldown;
+        if (this._lastHitTime < stats.cooldown) return;
         const radius = stats.radius * stats.area;
         // Damage all enemies in range
         let hit = false;
@@ -205,6 +208,8 @@ export class Weapon {
 
     _onionSwirlHit(stats) {
         this.onionAngle += 0.08;
+        this._lastHitTime += stats.cooldown;
+        if (this._lastHitTime < stats.cooldown) return;
         const radius = stats.radius * stats.area;
         const swirlX = this.playerX + Math.cos(this.onionAngle) * radius * 0.5;
         const swirlY = this.playerY + Math.sin(this.onionAngle) * radius * 0.5;
@@ -224,6 +229,7 @@ export class Weapon {
     }
 
     _onEnemyKilled(enemy) {
+        totalKills++;
         spawnXpGem(enemy.x, enemy.y, enemy.xp);
         spawnDeathParticles(enemy.x, enemy.y, enemy.color);
         score += enemy.xp;
@@ -302,6 +308,7 @@ export class Weapon {
 export let projectiles = [];
 export let enemies = [];
 export let score = 0;
+export let totalKills = 0;
 export let beamCollisions = [];
 export let particleEffects = [];
 
@@ -383,19 +390,31 @@ export function spawnHitSparks(x, y, color) {
 }
 
 export function spawnGemSparkle(x, y) {
-    // 3 sparkle particles on gem collection
-    for (let i = 0; i < 3; i++) {
-        const angle = Math.random() * Math.PI * 2;
-        const speed = 1 + Math.random() * 2;
+    // 6 sparkle particles on gem collection (bigger burst)
+    for (let i = 0; i < 6; i++) {
+        const angle = (i / 6) * Math.PI * 2 + Math.random() * 0.3;
+        const speed = 1.5 + Math.random() * 3;
+        const colors = ['#ffd700', '#87ceeb', '#ffffff', '#ffe4b5'];
         particleEffects.push({
             x, y,
             vx: Math.cos(angle) * speed,
             vy: Math.sin(angle) * speed,
-            size: 1 + Math.random() * 2,
-            color: Math.random() > 0.5 ? '#ffd700' : '#87ceeb',
-            life: 0.2 + Math.random() * 0.15,
-            maxLife: 0.35,
+            size: 1.5 + Math.random() * 3,
+            color: colors[Math.floor(Math.random() * colors.length)],
+            life: 0.3 + Math.random() * 0.2,
+            maxLife: 0.5,
             type: 'dot',
+        });
+    }
+    // Add a couple of sparkle circles
+    for (let i = 0; i < 2; i++) {
+        particleEffects.push({
+            x, y,
+            radius: 4 + Math.random() * 4,
+            color: 'rgba(255,215,0,0.3)',
+            life: 0.3 + Math.random() * 0.1,
+            maxLife: 0.4,
+            type: 'circle',
         });
     }
 }
@@ -449,8 +468,6 @@ export function spawnFloatingText(x, y, text, color = '#ffffff', size = 12) {
         maxLife: 0.6,
     });
 }
-
-let projectiles = [];
 
 export function updateWeapons(dt, player) {
     for (const [type, level] of Object.entries(player.inventory)) {
@@ -529,8 +546,11 @@ export function updateProjectiles(dt) {
                             e.x += (dx / dist) * kb;
                             e.y += (dy / dist) * kb;
                         }
+                        e.x = Math.max(e.size, Math.min(WORLD_SIZE - e.size, e.x));
+                        e.y = Math.max(e.size, Math.min(WORLD_SIZE - e.size, e.y));
                         const dmg = p.damage * (1 - dist / 80);
                         if (e.takeDamage(dmg)) {
+                            totalKills++;
                             spawnXpGem(e.x, e.y, e.xp);
                             spawnDeathParticles(e.x, e.y, e.color, 15);
                             score += e.xp;
@@ -563,6 +583,7 @@ export function updateProjectiles(dt) {
                 spawnHitSparks(e.x, e.y, e.color);
                 const killed = e.takeDamage(p.damage);
                 if (killed) {
+                    totalKills++;
                     spawnXpGem(e.x, e.y, e.xp);
                     spawnDeathParticles(e.x, e.y, e.color);
                     score += e.xp;
@@ -573,7 +594,8 @@ export function updateProjectiles(dt) {
                     e.poisonDamage = p.poisonDmg;
                 }
                 // Floating damage number
-                spawnFloatingText(e.x, e.y - e.size, `-${Math.floor(p.damage)}`, e.weaponType ? WEAPON_DEFS[e.weaponType]?.color || '#fff' : '#fff', 11);
+                const wepColor = WEAPON_DEFS[p.weaponType?.toUpperCase()]?.color || '#fff';
+                spawnFloatingText(e.x, e.y - e.size, `-${Math.floor(p.damage)}`, wepColor, 11);
                 p.hits++;
                 hasHit.push(e);
                 if (p.hits >= p.pierce + 1) {
@@ -607,6 +629,7 @@ export function updateBeams(dt) {
                 spawnHitSparks(e.x, e.y, e.color);
                 const killed = e.takeDamage(beam.damage);
                 if (killed) {
+                    totalKills++;
                     spawnXpGem(e.x, e.y, e.xp);
                     spawnDeathParticles(e.x, e.y, e.color);
                     score += e.xp;
@@ -631,13 +654,23 @@ export function updateXpGems(dt, player) {
         }
         gem.angle += dt * 2;
 
+        // Wait for targetDelay before attracting
+        if (gem.targetDelay > 0) {
+            gem.targetDelay -= dt;
+            continue;
+        }
+
         const dx = player.x - gem.x;
         const dy = player.y - gem.y;
         const dist = Math.sqrt(dx * dx + dy * dy);
 
+        // Snap attraction when very close
+        let pullStrength = 8;
+        if (dist < 60) pullStrength = 20;
+        else if (dist < 100) pullStrength = 12;
+
         // Attract when close
         if (dist < 120) {
-            const pullStrength = 8;
             gem.x += (dx / dist) * pullStrength * dt * 60;
             gem.y += (dy / dist) * pullStrength * dt * 60;
         }
@@ -682,10 +715,12 @@ export function setScore(val) {
 }
 
 export function updateEnemies(dt, player) {
+    let killsThisUpdate = 0;
     for (let i = enemies.length - 1; i >= 0; i--) {
         const e = enemies[i];
         e.update(dt, player.x, player.y);
         if (!e.alive) {
+            killsThisUpdate++;
             enemies.splice(i, 1);
         }
         // Contact damage
@@ -696,4 +731,5 @@ export function updateEnemies(dt, player) {
             player.takeDamage(e.damage * dt * 1.5);
         }
     }
+    return killsThisUpdate;
 }
