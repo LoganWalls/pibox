@@ -1,4 +1,4 @@
-import { ENEMY_TYPES, COLORS } from './consts.js';
+import { ENEMY_TYPES } from './consts.js';
 
 const enemyDrawFns = {
     caterpillar: (ctx, x, y, size, angle, color, colorDark) => {
@@ -84,7 +84,7 @@ const enemyDrawFns = {
         }
         ctx.restore();
     },
-    slug: (ctx, x, y, size, angle, color, colorDark) => {
+    slug: (ctx, x, y, size, angle, color) => {
         // Draw a slimy slug
         ctx.save();
         ctx.translate(x, y);
@@ -261,6 +261,23 @@ const enemyDrawFns = {
         ctx.beginPath();
         ctx.arc(cx, -size * 0.2 - crownH * 0.7, size * 0.1, 0, Math.PI * 2);
         ctx.fill();
+        // Crown sparkle dots (twinkle)
+        const sparkleT = Date.now() / 200;
+        ctx.fillStyle = '#fff';
+        const sparklePositions = [
+            [cx - size * 0.5, -size * 0.2 - crownH * 0.9],
+            [cx + size * 0.5, -size * 0.2 - crownH * 0.9],
+            [cx, -size * 0.2 - crownH * 1.3],
+        ];
+        for (let s = 0; s < sparklePositions.length; s++) {
+            const [sx, sy] = sparklePositions[s];
+            const alpha = 0.4 + 0.6 * Math.abs(Math.sin(sparkleT + s * 2.1));
+            ctx.globalAlpha = alpha;
+            ctx.beginPath();
+            ctx.arc(sx, sy, size * 0.06, 0, Math.PI * 2);
+            ctx.fill();
+        }
+        ctx.globalAlpha = 1;
         // Eyes (scary)
         ctx.fillStyle = '#ff0';
         ctx.beginPath();
@@ -323,6 +340,9 @@ export class Enemy {
     }
 
     update(dt, playerX, playerY) {
+        // Reset near-miss flag each frame so new near-misses can trigger
+        this.nearMissShown = false;
+
         // Poison damage
         if (this.hasPoison) {
             this.poisonTimer -= dt;
@@ -366,11 +386,14 @@ export class Enemy {
         // Boss (Crown) visual dominance
         if (this.type === 'crown') {
             ctx.save();
-            ctx.strokeStyle = `rgba(255,215,0,${0.3 + 0.3 * Math.sin(Date.now() / 300)})`;
+            ctx.strokeStyle = `rgba(255,215,0,${0.3 + 0.25 * Math.sin(Date.now() / 500)})`;
             ctx.lineWidth = 3;
+            ctx.shadowColor = 'rgba(255,215,0,0.3)';
+            ctx.shadowBlur = 8;
             ctx.beginPath();
-            ctx.arc(drawX, drawY, drawSize * 2, 0, Math.PI * 2);
+            ctx.arc(drawX, drawY, drawSize * 2.2, 0, Math.PI * 2);
             ctx.stroke();
+            ctx.shadowBlur = 0;
             ctx.restore();
             ctx.save();
             ctx.font = 'bold 11px sans-serif';

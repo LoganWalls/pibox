@@ -20,27 +20,36 @@ export class Projectile {
         this.angle = Math.atan2(vy, vx);
     }
 
-    draw(ctx) {
-        // Trail
+    draw(ctx, gameTime = 0) {
+        // Trail with speed-based alpha and glow pulse
+        const speed = Math.sqrt(this.vx * this.vx + this.vy * this.vy);
+        const speedAlpha = Math.min(0.6, 0.15 + speed * 0.02);
         for (let i = 0; i < this.trail.length; i++) {
             const t = this.trail[i];
-            const alpha = (i / this.trail.length) * 0.4;
+            const glowPulse = 1 + 0.2 * Math.sin(gameTime * 8 + i);
+            ctx.shadowBlur = this.size * glowPulse;
+            const alpha = (i / this.trail.length) * speedAlpha;
             ctx.globalAlpha = alpha;
             ctx.fillStyle = this.color;
             ctx.beginPath();
             ctx.arc(t.x, t.y, this.size * (i / this.trail.length), 0, Math.PI * 2);
             ctx.fill();
         }
+        ctx.shadowBlur = 0;
         ctx.globalAlpha = 1;
 
-        // Main projectile
+        // Main projectile with glow pulse
+        const glowPulse = 1 + 0.2 * Math.sin(gameTime * 8);
+        ctx.shadowBlur = this.size * 2 * glowPulse;
+        ctx.shadowColor = this.color;
         ctx.fillStyle = this.color;
         ctx.beginPath();
         ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
         ctx.fill();
+        ctx.shadowBlur = 0;
 
-        // Glow
-        ctx.globalAlpha = 0.3;
+        // Outer glow aura
+        ctx.globalAlpha = 0.3 * glowPulse;
         ctx.fillStyle = this.color;
         ctx.beginPath();
         ctx.arc(this.x, this.y, this.size * 2, 0, Math.PI * 2);

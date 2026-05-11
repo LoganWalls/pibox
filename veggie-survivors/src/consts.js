@@ -151,7 +151,7 @@ export const WEAPON_DEFS = {
         size: 20,
         pierce: 0,
         radius: 80,
-        color: '#f44336',
+        color: '#ff9800',
         unlockLevel: 2,
     },
     GARLICSHIELD: {
@@ -165,7 +165,7 @@ export const WEAPON_DEFS = {
         size: 10,
         pierce: 0,
         radius: 90,
-        color: '#e8d5b7',
+        color: '#8bc340',
         unlockLevel: 3,
     },
     CORNMISSILE: {
@@ -193,7 +193,7 @@ export const WEAPON_DEFS = {
         pierce: 0,
         angle: Math.PI / 4,
         length: 200,
-        color: '#00e676',
+        color: '#2e7d32',
         unlockLevel: 5,
     },
     ONIONSWIRL: {

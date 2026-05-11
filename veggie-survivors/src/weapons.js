@@ -1,4 +1,5 @@
 import { WEAPON_DEFS, WORLD_SIZE } from './consts.js';
+import { Projectile } from './projectile.js';
 
 export class Weapon {
     constructor(type) {
@@ -24,6 +25,9 @@ export class Weapon {
         this.onionRadius = 0;
         this.onionAngle = 0;
         this._lastHitTime = 0;
+        this._garlicShieldCooldown = 0;
+        this._onionSwirlCooldown = 0;
+        this.onionFlash = 0;
     }
 
     getStats() {
@@ -64,7 +68,7 @@ export class Weapon {
                 this._fireTomatoBomb(stats);
                 break;
             case 'garlicshield':
-                this._garlicShieldHit(stats);
+                this._garlicShieldHit(dt, stats);
                 break;
             case 'cornmissile':
                 this._fireMissile(stats);
@@ -73,7 +77,7 @@ export class Weapon {
                 this._fireSpinachBeam(stats);
                 break;
             case 'onionswirl':
-                this._onionSwirlHit(stats);
+                this._onionSwirlHit(dt, stats);
                 break;
         }
         this._garlicPhase += 0.02;
@@ -156,6 +160,18 @@ export class Weapon {
             ? Math.atan2(nearest.y - this.playerY, nearest.x - this.playerX)
             : this.fireAngle;
 
+        // Sparkle particles at beam origin
+        for (let i = 0; i < 8; i++) {
+            const angle = Math.random() * Math.PI * 2;
+            const speed = 2 + Math.random() * 3;
+            particleEffects.push({
+                x: this.playerX, y: this.playerY,
+                vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
+                life: 0.3, maxLife: 0.3,
+                color: '#ffff00', size: 3 + Math.random() * 2
+            });
+        }
+
         // Sweep the beam
         const beamAngle = this.fireAngle + Math.sin(this.fireTimer) * stats.angle;
         const beamLength = stats.length * stats.area;
@@ -173,13 +189,13 @@ export class Weapon {
         });
     }
 
-    _garlicShieldHit(stats) {
-        this._lastHitTime += dt;
-        if (this._lastHitTime < this.cooldown) return;
-        this._lastHitTime = 0;
+    _garlicShieldHit(dt, stats) {
+        if (!this._garlicShieldCooldown) this._garlicShieldCooldown = 0;
+        this._garlicShieldCooldown += dt;
+        if (this._garlicShieldCooldown < stats.cooldown) return;
+        this._garlicShieldCooldown = 0;
         const radius = stats.radius * stats.area;
         // Damage all enemies in range
-        let hit = false;
         for (const enemy of enemies) {
             if (!enemy.alive) continue;
             const dx = enemy.x - this.playerX;
@@ -192,7 +208,6 @@ export class Weapon {
                 }
                 this.totalDamage += stats.damage;
                 this.hitCount++;
-                hit = true;
             }
         }
         // Visual aura
@@ -207,11 +222,13 @@ export class Weapon {
         });
     }
 
-    _onionSwirlHit(stats) {
+    _onionSwirlHit(dt, stats) {
         this.onionAngle += 0.08;
-        this._lastHitTime += dt;
-        if (this._lastHitTime < this.cooldown) return;
-        this._lastHitTime = 0;
+        if (!this._onionSwirlCooldown) this._onionSwirlCooldown = 0;
+        this._onionSwirlCooldown += dt;
+        if (this._onionSwirlCooldown < stats.cooldown) return;
+        this._onionSwirlCooldown = 0;
+        this.onionFlash = 0.15;
         const radius = stats.radius * stats.area;
         const swirlX = this.playerX + Math.cos(this.onionAngle) * radius * 0.5;
         const swirlY = this.playerY + Math.sin(this.onionAngle) * radius * 0.5;
@@ -256,9 +273,22 @@ export class Weapon {
         const stats = this.lastStats || this.getStats();
         const radius = stats.radius * stats.area;
         if (this.type === 'onionswirl') {
-            // Draw onion ring
+            // Draw onion rings
             ctx.save();
             ctx.translate(this.playerX, this.playerY);
+            // Inner ring
+            ctx.strokeStyle = WEAPON_DEFS.onionswirl.color;
+            ctx.lineWidth = 2;
+            ctx.globalAlpha = 0.6 + (this.onionFlash || 0);
+            ctx.beginPath();
+            ctx.arc(0, 0, radius * 0.8, 0, Math.PI * 2);
+            ctx.stroke();
+            // Outer ring
+            ctx.beginPath();
+            ctx.arc(0, 0, radius * 1.1, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.globalAlpha = 1;
+            // Main dashed ring
             ctx.strokeStyle = WEAPON_DEFS.onionswirl.color;
             ctx.lineWidth = 3;
             ctx.setLineDash([8, 6]);
@@ -266,6 +296,20 @@ export class Weapon {
             ctx.arc(0, 0, radius, 0, Math.PI * 2);
             ctx.stroke();
             ctx.setLineDash([]);
+            // Slash indicators that flash on hit
+            if (this.onionFlash > 0) {
+                ctx.strokeStyle = `rgba(255,255,255,${this.onionFlash})`;
+                ctx.lineWidth = 2;
+                for (let i = 0; i < 8; i++) {
+                    const a = this.onionAngle * 1.3 + i * Math.PI / 4;
+                    const sx = Math.cos(a) * radius;
+                    const sy = Math.sin(a) * radius;
+                    ctx.beginPath();
+                    ctx.moveTo(sx - Math.cos(a) * 8, sy - Math.sin(a) * 8);
+                    ctx.lineTo(sx + Math.cos(a) * 8, sy + Math.sin(a) * 8);
+                    ctx.stroke();
+                }
+            }
             // Draw spinning blades
             ctx.fillStyle = WEAPON_DEFS.onionswirl.color;
             for (let i = 0; i < 4; i++) {
@@ -282,6 +326,13 @@ export class Weapon {
         }
         if (this.type === 'garlicshield') {
             ctx.save();
+            // Pulsing filled aura
+            const pulseAlpha = 0.12 + 0.08 * Math.sin(this._garlicPhase * 10);
+            ctx.fillStyle = `rgba(76, 175, 80, ${pulseAlpha})`;
+            ctx.beginPath();
+            ctx.arc(this.playerX, this.playerY, radius, 0, Math.PI * 2);
+            ctx.fill();
+            // Dashed ring
             ctx.strokeStyle = 'rgba(232,213,183,0.3)';
             ctx.lineWidth = 2;
             ctx.setLineDash([6, 4]);
@@ -299,6 +350,16 @@ export class Weapon {
                     this.playerY + Math.sin(a) * radius,
                     3, 0, Math.PI * 2
                 );
+                ctx.fill();
+            }
+            // Orbiting garlic particles
+            for (let i = 0; i < 4; i++) {
+                const a = this._garlicPhase * 3 + i * Math.PI / 2;
+                const px = this.playerX + Math.cos(a) * (radius + 10);
+                const py = this.playerY + Math.sin(a) * (radius + 10);
+                ctx.fillStyle = '#a5d6a7';
+                ctx.beginPath();
+                ctx.arc(px, py, 4, 0, Math.PI * 2);
                 ctx.fill();
             }
             ctx.restore();
@@ -382,7 +443,7 @@ export function spawnHitSparks(x, y, color) {
             vx: Math.cos(angle) * speed,
             vy: Math.sin(angle) * speed,
             size: 1.5 + Math.random() * 1.5,
-            color: '#ffffff',
+            color,
             life: 0.15 + Math.random() * 0.1,
             maxLife: 0.25,
             type: 'dot',
@@ -462,8 +523,13 @@ export function spawnPlayerDeathParticles(x, y) {
 export let floatingTexts = [];
 
 export function spawnFloatingText(x, y, text, color = '#ffffff', size = 12) {
+    const offsetX = (Math.random() - 0.5) * 8;
+    const offsetY = (Math.random() - 0.5) * 8;
+    const finalSize = size || (10 + Math.random() * 4);
     floatingTexts.push({
-        x, y, text, color, size,
+        x: x + offsetX,
+        y: y + offsetY,
+        text, color, size: finalSize,
         vy: -40,
         life: 0.6,
         maxLife: 0.6,
@@ -485,7 +551,7 @@ export function spawnAmbientParticles() {
     }
 }
 
-export function updateAmbientParticles(dt) {
+export function updateAmbientParticles() {
     for (const p of ambientParticles) {
         p.x += p.vx;
         p.y += p.vy;
@@ -581,6 +647,7 @@ export function updateProjectiles(dt) {
                             spawnXpGem(e.x, e.y, e.xp);
                             spawnDeathParticles(e.x, e.y, e.color, 15);
                             score += e.xp;
+                            spawnFloatingText(e.x, e.y - e.size, `-${Math.floor(dmg)}`, '#ff9800', 11);
                         }
                     }
                 }
@@ -621,8 +688,7 @@ export function updateProjectiles(dt) {
                     e.poisonDamage = p.poisonDmg;
                 }
                 // Floating damage number
-                const wepColor = WEAPON_DEFS[p.weaponType?.toUpperCase()]?.color || '#fff';
-                spawnFloatingText(e.x, e.y - e.size, `-${Math.floor(p.damage)}`, wepColor, 11);
+                spawnFloatingText(e.x, e.y - e.size, `-${Math.floor(p.damage)}`, p.color, 11);
                 p.hits++;
                 hasHit.push(e);
                 if (p.hits >= p.pierce + 1) {
@@ -660,6 +726,15 @@ export function updateBeams(dt) {
                     spawnDeathParticles(e.x, e.y, e.color);
                     score += e.xp;
                 }
+                // End-of-beam spark puffs
+                for (let i = 0; i < 4; i++) {
+                    const angle = Math.random() * Math.PI * 2;
+                    particleEffects.push({
+                        x: e.x, y: e.y,
+                        vx: Math.cos(angle) * 2, vy: Math.sin(angle) * 2,
+                        life: 0.2, maxLife: 0.2, color: '#ffeb3b', size: 2 + Math.random() * 2
+                    });
+                }
                 spawnFloatingText(e.x, e.y - e.size, `-${Math.floor(beam.damage)}`, '#00e676', 11);
                 if (beam.poisonDmg > 0) {
                     e.hasPoison = true;
@@ -671,13 +746,19 @@ export function updateBeams(dt) {
     }
 }
 
-export function updateXpGems(dt, player) {
+export function updateXpGems(dt, player, canvas) {
     for (let i = xpGems.length - 1; i >= 0; i--) {
         const gem = xpGems[i];
         if (!gem.alive) {
             xpGems.splice(i, 1);
             continue;
         }
+
+        // Distance-based gem update (POLISH #32): skip far-away gems
+        const dxg = player.x - gem.x;
+        const dyg = player.y - gem.y;
+        if (dxg * dxg + dyg * dyg > (canvas.width + 300) * (canvas.width + 300)) continue;
+
         gem.angle += dt * 2;
 
         // Wait for targetDelay before attracting
@@ -741,23 +822,46 @@ export function setScore(val) {
     score = val;
 }
 
-export function updateEnemies(dt, player) {
+export function updateEnemies(dt, player, canvas) {
     let killsThisUpdate = 0;
     for (let i = enemies.length - 1; i >= 0; i--) {
         const e = enemies[i];
+        const dx = e.x - player.x;
+        const dy = e.y - player.y;
+        const distSq = dx * dx + dy * dy;
+        const dist = Math.sqrt(distSq);
+
+        // Off-screen culling (POLISH #31): skip far enemies entirely
+        if (distSq > (canvas.width + 200) * (canvas.width + 200)) {
+            e.update(dt, player.x, player.y);
+            if (!e.alive) {
+                killsThisUpdate++;
+                totalKills++;
+                enemies.splice(i, 1);
+            }
+            continue;
+        }
+
         e.update(dt, player.x, player.y);
         if (!e.alive) {
             killsThisUpdate++;
             totalKills++;
             enemies.splice(i, 1);
         }
+
         // Contact damage
-        const dx = e.x - player.x;
-        const dy = e.y - player.y;
-        const dist = Math.sqrt(dx * dx + dy * dy);
         if (dist < e.size + player.size && player.alive) {
             player.takeDamage(e.damage * dt * 1.5);
         }
+
+        // Near-miss indicator (POLISH #47)
+        // Near-miss indicator: enemy gets close but doesn't touch (POLISH #47)
+        const nearMissZone = e.size + player.size + 8;
+        if (dist < nearMissZone && dist >= e.size + player.size && player.alive && !e.nearMissShown) {
+            spawnFloatingText(player.x, player.y - player.size - 20, '*Phew!*', '#ffeb3b', 14);
+            e.nearMissShown = true;
+        }
+        if (dist >= nearMissZone) e.nearMissShown = false;
     }
     return killsThisUpdate;
 }

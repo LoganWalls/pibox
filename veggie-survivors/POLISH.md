@@ -136,7 +136,6 @@
 - **File:** `game.js` drawUI
 - **What:** Add a total kill counter to the UI.
 - **Why:** Players like to track their efficiency and progress. It's a standard Vampire Survivors UI element.
-- **Suggestion:** Add `let kills = 0;` increment in `spawnXpGem` and draw alongside score.
 
 ### 18. Level-up screen — keyboard shortcut (1, 2, 3)
 - **File:** `game.js` drawLevelUpScreen
@@ -177,7 +176,7 @@
 - **File:** `game.js` spawnEnemy / getEnemyTypeForLevel
 - **What:** Brief slow-mo (0.5x speed for 1 second) when a Crown boss spawns.
 - **Why:** Creates dramatic tension and gives players time to react.
-- **Suggestion:** Add `slowMotion = 1.0` that gets set to 0.5 when CROWN spawns, lerp back over 1s.
+- **Suggestion:** Add `slowMotion` variable, set to 0.5 when CROWN spawns, lerp back over 1s.
 
 ### 25. Pickup snap effect
 - **File:** `game.js` updateXpGems
@@ -219,15 +218,14 @@
 
 ## Category: Performance Optimizations
 
-### 31. Off-screen enemy culling in update loop
-- **File:** `game.js` update loop / `weapons.js` updateEnemies
-- **What:** Enemies that are far off-screen still get their update() called (movement calculation), including poison damage ticks.
+### 31. Off-screen enemy culling in update loop ✅ DONE
+- **File:** `weapons.js` updateEnemies
+- **What:** Now skips `e.update()` for enemies beyond `canvas.width + 200` from player.
 - **Why:** Wastes CPU on enemies the player can't see. Especially bad at high spawn counts.
-- **Suggestion:** In `updateEnemies`, skip `e.update()` if distance from player > canvas.width + 200.
 
-### 32. Distance-based gem update
-- **File:** `game.js` updateXpGems
-- **What:** All XP gems are processed every frame including those far away. The magnet pull only triggers within 120px but the object still updates its angle.
+### 32. Distance-based gem update ✅ DONE
+- **File:** `weapons.js` updateXpGems
+- **What:** Now skips gems beyond `canvas.width + 300` from player (only updates gems within view range).
 - **Why:** Minimal impact but worth noting for very high gem counts.
 
 ### 33. Bullet/hit cache in updateProjectiles
@@ -323,11 +321,10 @@
 - **Why:** Positive reinforcement. Players should celebrate each upgrade.
 - **Suggestion:** Spawn a floating text near the bottom bar weapon slot when an upgrade is applied.
 
-### 47. Near-miss indicator
-- **File:** `game.js` drawGame
-- **What:** When an enemy passes very close to the player without hitting, show a brief "*Phew!*" text.
+### 47. Near-miss indicator ✅ DONE
+- **File:** `weapons.js` updateEnemies / `enemy.js` Enemy.update
+- **What:** When an enemy passes very close to the player without hitting, shows a yellow "*Phew!*" floating text. Uses `nearMissShown` flag that resets each frame.
 - **Why:** Adds tension and rewards close calls.
-- **Suggestion:** In enemy update, check if dist < player.size + enemy.size - 5, and spawn "near miss" text.
 
 ## Category: Balancing / Difficulty
 

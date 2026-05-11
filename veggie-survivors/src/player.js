@@ -1,4 +1,4 @@
-import { COLORS, PLAYER_SIZE, PLAYER_SPEED, MAX_HEALTH, WORLD_SIZE, HP_REGEN_RATE, XP_TABLE, WEAPON_DEFS } from './consts.js';
+import { PLAYER_SIZE, PLAYER_SPEED, MAX_HEALTH, WORLD_SIZE, HP_REGEN_RATE, XP_TABLE, WEAPON_DEFS } from './consts.js';
 
 export class Player {
     constructor(x, y) {
@@ -22,7 +22,6 @@ export class Player {
         this.hurtFlash = 0;
         this.facingAngle = 0;
         this.walkCycle = 0;
-        this._lastKeys = {};
     }
 
     getCurrentWeaponStats(type) {

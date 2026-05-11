@@ -1,9 +1,9 @@
 import { Player } from './player.js';
 import { Enemy, getEnemyTypeForLevel } from './enemy.js';
-import { Weapon, updateWeapons, updateProjectiles, updateEnemies, updateXpGems, updateExplosions, updateParticles, spawnXpGem, spawnParticles, spawnDeathParticles, spawnHitSparks, spawnGemSparkle, spawnPlayerDeathParticles, spawnFloatingText, floatingTexts, updateBeams, setScore, projectiles, beamCollisions, xpGems, explosions, particleEffects, score, totalKills, enemies, ambientParticles, updateAmbientParticles, spawnAmbientParticles } from './weapons.js';
-import { generateUpgradeOptions, isLevelUpScreenVisible, hideLevelUpScreen, getAvailableUpgrades, applyUpgrade } from './upgrades.js';
-import { ENEMY_TYPES, XP_TABLE, ENVIRONMENTS, WORLD_SIZE, ENEMY_SPAWN_MARGIN, WEAPON_DEFS, SCREEN_SHAKE_INTENSITY, SCREEN_SHAKE_DURATION } from './consts.js';
-import { Projectile } from './projectile.js';
+import { Weapon, updateWeapons, updateProjectiles, updateEnemies, updateXpGems, updateExplosions, updateParticles, spawnPlayerDeathParticles, spawnFloatingText, floatingTexts, updateBeams, setScore, projectiles, beamCollisions, xpGems, explosions, particleEffects, score, totalKills, enemies, ambientParticles, updateAmbientParticles, spawnAmbientParticles } from './weapons.js';
+import { generateUpgradeOptions, hideLevelUpScreen, getAvailableUpgrades, applyUpgrade } from './upgrades.js';
+import { ENEMY_TYPES, ENVIRONMENTS, WORLD_SIZE, ENEMY_SPAWN_MARGIN, WEAPON_DEFS, SCREEN_SHAKE_INTENSITY, SCREEN_SHAKE_DURATION } from './consts.js';
+
 
 const canvas = document.getElementById('gameCanvas');
 const ctx = canvas.getContext('2d');
@@ -17,14 +17,12 @@ let gameState = STATE_MENU;
 
 // Canvas sizing
 function resizeCanvas() {
-    const dpr = window.devicePixelRatio || 1;
     const displayWidth = Math.min(window.innerWidth - 40, 1200);
     const displayHeight = Math.min(window.innerHeight - 40, 800);
     canvas.style.width = displayWidth + 'px';
     canvas.style.height = displayHeight + 'px';
-    canvas.width = Math.floor(displayWidth * dpr);
-    canvas.height = Math.floor(displayHeight * dpr);
-    ctx.scale(dpr, dpr);
+    canvas.width = displayWidth;
+    canvas.height = displayHeight;
 }
 resizeCanvas();
 window.addEventListener('resize', resizeCanvas);
@@ -37,7 +35,7 @@ let environmentIndex = 0;
 let currentEnvironment = ENVIRONMENTS[0];
 let spawnTimer = 0;
 let spawnInterval = 2.0;
-let selectedUpgradeIndex = -1;
+
 let menuPulse = 0;
 let menuFloat = 0;
 let screenShake = 0;
@@ -56,10 +54,22 @@ let killsThisRun = 0;
 let highScore = parseInt(localStorage.getItem('veggieSurvivors_highScore') || '0');
 let totalDeaths = 0;
 let hpBarAnimValue = 1.0;
+let lastKillerType = null;
+let groundPattern = null;
+
+// Camera zoom / slow motion
+let cameraZoom = 1.0;
+let cameraZoomTarget = 1.0;
+let slowMotion = 1.0;
+let bossWarningTimer = 0;
+
+// Font scale for responsive sizing
+const fontScale = Math.min(canvas.width / 1200, canvas.height / 800, 1.5);
+function fontSize(base) { return Math.round(base * fontScale); }
 
 // Input handling
 const keys = {};
-const mouse = { x: 0, y: 0, clicked: false };
+const mouse = { x: 0, y: 0, clicked: false, hoverX: 0, hoverY: 0 };
 
 document.addEventListener('keydown', (e) => {
     keys[e.code] = true;
@@ -71,6 +81,11 @@ document.addEventListener('keydown', (e) => {
         else return;
     }
     e.preventDefault();
+});
+document.addEventListener('mousemove', (e) => {
+    const rect = canvas.getBoundingClientRect();
+    mouse.hoverX = e.clientX - rect.left;
+    mouse.hoverY = e.clientY - rect.top;
 });
 document.addEventListener('keyup', (e) => {
     keys[e.code] = false;
@@ -152,7 +167,11 @@ function initGame() {
     hpBarAnimValue = 1.0;
     environmentIndex = 0;
     currentEnvironment = ENVIRONMENTS[0];
-    selectedUpgradeIndex = -1;
+    cameraZoom = 1.0;
+    cameraZoomTarget = 1.0;
+    slowMotion = 1.0;
+    bossWarningTimer = 0;
+    lastKillerType = null;
 
     // Give starting weapon
     const peashooter = new Weapon('PEASHOOTER');
@@ -160,6 +179,13 @@ function initGame() {
     peashooter.playerY = player.y;
     player.weapons.push(peashooter);
     player.inventory['PEASHOOTER'] = 1;
+
+    // Init ground pattern
+    const gc = document.createElement('canvas');
+    gc.width = 60; gc.height = 60;
+    const gctx = gc.getContext('2d');
+    gctx.fillStyle = currentEnvironment.bgDark;
+    groundPattern = ctx.createPattern(gc, 'repeat');
 }
 
 // Start game
@@ -170,9 +196,8 @@ function startGame() {
 
 // Handle level up
 function handleLevelUp() {
-    const options = generateUpgradeOptions(player);
+    generateUpgradeOptions(player);
     gameState = STATE_LEVELUP;
-    selectedUpgradeIndex = -1;
     levelUpFlash = 0.35;
 }
 
@@ -184,7 +209,7 @@ function selectUpgrade(index) {
     const effect = applyUpgrade(upgrade);
 
     switch (effect.type) {
-        case 'weaponUpgrade':
+        case 'weaponUpgrade': {
             const existingWeapon = player.weapons.find(w => w.id === WEAPON_DEFS[effect.weaponId].id);
             if (existingWeapon) {
                 existingWeapon.level += 1;
@@ -201,7 +226,8 @@ function selectUpgrade(index) {
                 );
             }
             break;
-        case 'mutation':
+        }
+        case 'mutation': {
             player.upgrades[effect.stat] = (player.upgrades[effect.stat] || 0) + effect.amount;
             spawnFloatingText(
                 player.x,
@@ -211,6 +237,7 @@ function selectUpgrade(index) {
                 14
             );
             break;
+        }
     }
 
     hideLevelUpScreen();
@@ -241,6 +268,18 @@ function spawnEnemy() {
     const clampedX = Math.max(def.size, Math.min(WORLD_SIZE - def.size, x));
     const clampedY = Math.max(def.size, Math.min(WORLD_SIZE - def.size, y));
 
+    // Spawn spacing: don't spawn on top of existing enemies
+    for (const e of enemies) {
+        const dx = e.x - clampedX, dy = e.y - clampedY;
+        if (dx * dx + dy * dy < 80 * 80) return;
+    }
+
+    // Slow-motion on boss spawn (POLISH #24)
+    if (type === 'CROWN') {
+        slowMotion = 0.5;
+        bossWarningTimer = 1.0;
+    }
+
     enemies.push(new Enemy(clampedX, clampedY, type, level));
 }
 
@@ -253,9 +292,11 @@ function formatTime(seconds) {
 
 // Update
 let lastTime = 0;
+let frameDt = 0;
 function update(timestamp) {
     const dt = Math.min((timestamp - lastTime) / 1000, 0.05);
     lastTime = timestamp;
+    frameDt = dt;
 
     switch (gameState) {
         case STATE_MENU:
@@ -263,7 +304,7 @@ function update(timestamp) {
             menuFloat += dt;
             break;
 
-        case STATE_PLAYING:
+        case STATE_PLAYING: {
             gameTime += dt;
             timer += dt;
             groundPatternOffset += dt * 20;
@@ -309,18 +350,19 @@ function update(timestamp) {
                 }
             }
 
-            // Update player
-            player.update(dt, keys);
+            // Update player (slowMotion applied)
+            const smDt = dt * slowMotion;
+            player.update(smDt, keys);
             for (const w of player.weapons) {
                 w.playerX = player.x;
                 w.playerY = player.y;
             }
 
-            // Update weapons
-            updateWeapons(dt, player);
+            // Update weapons (slowMotion applied)
+            updateWeapons(smDt, player);
 
-            // Update enemies
-            const enemyKills = updateEnemies(dt, player);
+            // Update enemies (slowMotion applied)
+            const enemyKills = updateEnemies(smDt, player, canvas);
             if (enemyKills > 0) {
                 killsThisRun += enemyKills;
                 comboCount += enemyKills;
@@ -334,20 +376,36 @@ function update(timestamp) {
                 damageFlash = 0.3;
             }
 
-            // Update projectiles
-            updateProjectiles(dt);
+            // Camera zoom lerp on explosions
+            cameraZoom += (cameraZoomTarget - cameraZoom) * 1.5 * dt;
+            if (Math.abs(cameraZoom - cameraZoomTarget) < 0.005) {
+                cameraZoom = cameraZoomTarget;
+            }
 
-            // Update beams
-            updateBeams(dt);
+            // Slow motion lerp
+            slowMotion += (1.0 - slowMotion) * 1.0 * dt;
+            if (Math.abs(slowMotion - 1.0) < 0.005) slowMotion = 1.0;
+            bossWarningTimer -= dt;
 
-            // Update XP gems
-            updateXpGems(dt, player);
+            // Spawn explosion camera zoom
+            if (explosions.length > 0 && cameraZoomTarget > 0.99) {
+                cameraZoomTarget = 0.82;
+            }
 
-            // Update particles
-            updateParticles(dt);
+            // Update projectiles (slowMotion applied)
+            updateProjectiles(smDt);
 
-            // Update explosions
-            updateExplosions(dt);
+            // Update beams (slowMotion applied)
+            updateBeams(smDt);
+
+            // Update XP gems (slowMotion applied)
+            updateXpGems(smDt, player, canvas);
+
+            // Update particles (slowMotion applied)
+            updateParticles(smDt);
+
+            // Update explosions (slowMotion applied)
+            updateExplosions(smDt);
 
             // Screen shake from explosions
             if (explosions.length > 0 && screenShake <= 0) {
@@ -363,10 +421,7 @@ function update(timestamp) {
                 screenShake = 0.1;
             }
 
-            // Level up screen pulse
-            if (gameState === STATE_LEVELUP) {
-                levelUpPulse += dt * 5;
-            }
+
 
             // Check level up
             if (player.alive && player.xp >= player.xpToNextLevel) {
@@ -380,8 +435,12 @@ function update(timestamp) {
                     player.deathAnimTimer = 0.8;
                     player.isDead = true;
                 }
-                player.deathAnimTimer -= dt;
+                player.deathAnimTimer -= dt * slowMotion;
                 if (player.deathAnimTimer <= 0) {
+                    // Track death cause
+                    if (player._lastDamageFrom && player._lastDamageFrom.type) {
+                        lastKillerType = player._lastDamageFrom.type;
+                    }
                     spawnPlayerDeathParticles(player.x, player.y);
                     totalDeaths++;
                     if (score > highScore) {
@@ -392,10 +451,12 @@ function update(timestamp) {
                 }
             }
             break;
+        }
 
-        case STATE_LEVELUP:
-            // Just waiting for input
+        case STATE_LEVELUP: {
+            levelUpPulse += dt * 5;
             break;
+        }
 
         case STATE_GAMEOVER:
             // Display game over screen
@@ -432,7 +493,10 @@ function draw() {
 }
 
 function drawMenu() {
-    const { bg, bgDark, grid, trees, grass } = currentEnvironment;
+    // Menu cycles environments (POLISH #36)
+    const envIndex = Math.floor(menuFloat / 5) % ENVIRONMENTS.length;
+    const menuEnv = ENVIRONMENTS[envIndex];
+    const { bg, bgDark } = menuEnv;
 
     // Background
     ctx.fillStyle = bg;
@@ -455,7 +519,7 @@ function drawMenu() {
 
     // Title shadow
     ctx.fillStyle = '#000';
-    ctx.font = 'bold 72px sans-serif';
+    ctx.font = `bold ${fontSize(72)}px sans-serif`;
     ctx.textAlign = 'center';
     ctx.fillText('🥕 Veggie Survivors 🥕', 2, 3);
 
@@ -471,7 +535,7 @@ function drawMenu() {
 
     // Subtitle
     ctx.fillStyle = '#8bc34a';
-    ctx.font = '20px sans-serif';
+    ctx.font = `${fontSize(20)}px sans-serif`;
     ctx.textAlign = 'center';
     ctx.fillText('A brave carrot battles an army of garden pests!', canvas.width / 2, titleY + 60);
 
@@ -499,7 +563,7 @@ function drawMenu() {
 
     // Instructions
     ctx.fillStyle = '#aaa';
-    ctx.font = '14px sans-serif';
+    ctx.font = `${fontSize(14)}px sans-serif`;
     ctx.fillText('WASD / Arrow Keys to move  |  Weapons fire automatically', canvas.width / 2, canvas.height * 0.88);
 
     // Play button
@@ -515,7 +579,7 @@ function drawMenu() {
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = '#fff';
-    ctx.font = 'bold 18px sans-serif';
+    ctx.font = `bold ${fontSize(18)}px sans-serif`;
     ctx.textAlign = 'center';
     ctx.fillText('PLAY', canvas.width / 2, canvas.height / 2 + 9);
 
@@ -526,6 +590,7 @@ function drawMenu() {
 }
 
 function drawGame() {
+    const dt = frameDt;
     const env = currentEnvironment;
 
     // Screen shake
@@ -537,47 +602,61 @@ function drawGame() {
         ctx.translate(sx, sy);
     }
 
-    // Camera
+    // Camera offset for culling
     const camX = player.x - canvas.width / 2;
     const camY = player.y - canvas.height / 2;
 
     ctx.save();
-    ctx.translate(-camX, -camY);
+    // Camera transform: translate to screen center, zoom, then offset to player
+    ctx.translate(canvas.width / 2, canvas.height / 2);
+    ctx.scale(cameraZoom, cameraZoom);
+    ctx.translate(-player.x, -player.y);
 
     // Background
     ctx.fillStyle = env.bg;
     ctx.fillRect(0, 0, WORLD_SIZE, WORLD_SIZE);
 
-    // Ground texture (only visible region)
+    // Ground texture (canvas pattern for performance - POLISH #35)
     ctx.fillStyle = env.bgDark;
+    ctx.fillRect(0, 0, WORLD_SIZE, WORLD_SIZE);
     const gridSize = 60;
-    const startX = Math.max(0, Math.floor(camX / gridSize) * gridSize);
-    const endX = Math.min(WORLD_SIZE, camX + canvas.width + gridSize);
-    const startY = Math.max(0, Math.floor(camY / gridSize) * gridSize);
-    const endY = Math.min(WORLD_SIZE, camY + canvas.height + gridSize);
-    for (let x = startX; x < endX; x += gridSize) {
-        for (let y = startY; y < endY; y += gridSize) {
-            if ((Math.floor(x / gridSize) + Math.floor(y / gridSize)) % 2 === 0) {
-                ctx.fillRect(x + 1, y + 1, gridSize - 2, gridSize - 2);
+    if (groundPattern) {
+        ctx.fillStyle = groundPattern;
+        ctx.fillRect(0, 0, WORLD_SIZE, WORLD_SIZE);
+    } else {
+        // Fallback: draw visible region checkerboard
+        const startX = Math.max(0, Math.floor(camX / gridSize) * gridSize);
+        const endX = Math.min(WORLD_SIZE, camX + canvas.width + gridSize);
+        const startY = Math.max(0, Math.floor(camY / gridSize) * gridSize);
+        const endY = Math.min(WORLD_SIZE, camY + canvas.height + gridSize);
+        for (let x = startX; x < endX; x += gridSize) {
+            for (let y = startY; y < endY; y += gridSize) {
+                if ((Math.floor(x / gridSize) + Math.floor(y / gridSize)) % 2 === 0) {
+                    ctx.fillRect(x + 1, y + 1, gridSize - 2, gridSize - 2);
+                }
             }
         }
     }
 
-    // Decorative elements
+    // Decorative elements (culled to visible region)
     ctx.fillStyle = env.grass;
     for (let i = 0; i < 50; i++) {
         const gx = (i * 197 + groundPatternOffset) % WORLD_SIZE;
         const gy = (i * 311) % WORLD_SIZE;
+        const gsx = gx - camX, gsy = gy - camY;
+        if (gsx < -50 || gsx > canvas.width + 50 || gsy < -50 || gsy > canvas.height + 50) continue;
         ctx.beginPath();
         ctx.arc(gx, gy, 8 + Math.sin(i) * 3, 0, Math.PI * 2);
         ctx.fill();
     }
 
-    // Trees
+    // Trees (culled to visible region)
     ctx.fillStyle = env.trees;
     for (let i = 0; i < 20; i++) {
         const tx = (i * 431) % WORLD_SIZE;
         const ty = (i * 617) % WORLD_SIZE;
+        const tsx = tx - camX, tsy = ty - camY;
+        if (tsx < -50 || tsx > canvas.width + 50 || tsy < -50 || tsy > canvas.height + 50) continue;
         // Trunk
         ctx.fillStyle = '#5d4037';
         ctx.fillRect(tx - 3, ty - 2, 6, 12);
@@ -662,6 +741,27 @@ function drawGame() {
         e.draw(ctx);
     }
 
+    // Proximity warning ring
+    {
+        let minDist = Infinity;
+        for (const e of enemies) {
+            if (!e.alive) continue;
+            const dx = e.x - player.x;
+            const dy = e.y - player.y;
+            const dist = Math.sqrt(dx * dx + dy * dy);
+            if (dist < minDist) minDist = dist;
+        }
+        if (minDist < Infinity) {
+            const ringX = player.x - camX;
+            const ringY = player.y - camY;
+            ctx.beginPath();
+            ctx.arc(ringX, ringY, 80, 0, Math.PI * 2);
+            ctx.strokeStyle = minDist > 100 ? 'rgba(76,175,80,0.15)' : minDist > 50 ? 'rgba(255,235,59,0.25)' : 'rgba(244,67,54,0.35)';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+        }
+    }
+
     // Particles
     for (const p of particleEffects) {
         if (p.life <= 0) continue;
@@ -724,7 +824,7 @@ function drawGame() {
         const screenX = p.x - camX;
         const screenY = p.y - camY;
         if (screenX < -20 || screenX > canvas.width + 20 || screenY < -20 || screenY > canvas.height + 20) continue;
-        p.draw(ctx);
+        p.draw(ctx, gameTime);
     }
 
     // Player
@@ -758,6 +858,15 @@ function drawGame() {
     }
     ctx.restore();
 
+    // Boss warning flash
+    if (bossWarningTimer > 0) {
+        const flashAlpha = Math.min(0.35, bossWarningTimer * 0.6);
+        ctx.font = `bold ${fontSize(28)}px sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.fillStyle = `rgba(255,215,0,${flashAlpha})`;
+        ctx.fillText('⚠️ BOSS WARNING ⚠️', canvas.width / 2, canvas.height / 2);
+    }
+
     ctx.restore(); // camera
     ctx.restore(); // screen shake
 
@@ -782,14 +891,34 @@ function drawGame() {
 
 function drawUI() {
     const padding = 15;
+    const camX = player.x - canvas.width / 2;
+    const camY = player.y - canvas.height / 2;
 
     // Timer
     ctx.fillStyle = 'rgba(0,0,0,0.5)';
     ctx.fillRect(canvas.width / 2 - 50, padding - 5, 100, 30);
     ctx.fillStyle = '#fff';
-    ctx.font = 'bold 18px monospace';
+    ctx.font = `bold ${fontSize(18)}px monospace`;
     ctx.textAlign = 'center';
     ctx.fillText(formatTime(timer), canvas.width / 2, padding + 16);
+
+    // Danger level indicator (POLISH #20)
+    {
+        const danger = Math.min(enemies.length / 60, 1.0);
+        const dangerX = canvas.width / 2 - 50;
+        const dangerY = padding + 24;
+        const dangerW = 100;
+        const dangerH = 4;
+        ctx.fillStyle = 'rgba(0,0,0,0.4)';
+        ctx.fillRect(dangerX, dangerY, dangerW, dangerH);
+        const dangerColor = danger < 0.33 ? '#4caf50' : danger < 0.66 ? '#ffc107' : '#f44336';
+        ctx.fillStyle = dangerColor;
+        ctx.fillRect(dangerX, dangerY, dangerW * danger, dangerH);
+        ctx.fillStyle = '#888';
+        ctx.font = `${fontSize(9)}px sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.fillText(danger > 0.66 ? '⚠ HIGH' : danger > 0.33 ? '⚡ MOD' : '✓ LOW', canvas.width / 2, dangerY + dangerH + 10);
+    }
 
     // Combo counter
     if (comboCount > 1 && comboTimer > 0) {
@@ -797,7 +926,7 @@ function drawUI() {
         ctx.save();
         ctx.globalAlpha = comboAlpha;
         ctx.fillStyle = '#ffd700';
-        ctx.font = 'bold 16px sans-serif';
+        ctx.font = `bold ${fontSize(16)}px sans-serif`;
         ctx.textAlign = 'center';
         ctx.fillText(`${comboCount}x Combo`, canvas.width / 2 + 70, padding + 16);
         // Combo timer bar
@@ -813,20 +942,37 @@ function drawUI() {
         ctx.restore();
     }
 
+    // Danger level indicator (POLISH #20)
+    const aliveEnemyCount = enemies.filter(e => e.alive).length;
+    const dangerLevel = Math.min(aliveEnemyCount / 60, 1.0);
+    const dangerBarX = canvas.width / 2 - 30;
+    const dangerBarY = padding + 30;
+    const dangerBarW = 60;
+    const dangerBarH = 4;
+    ctx.fillStyle = 'rgba(0,0,0,0.4)';
+    ctx.fillRect(dangerBarX, dangerBarY, dangerBarW, dangerBarH);
+    const dangerColor = dangerLevel > 0.7 ? '#e74c3c' : dangerLevel > 0.4 ? '#f39c12' : '#27ae60';
+    ctx.fillStyle = dangerColor;
+    ctx.fillRect(dangerBarX, dangerBarY, dangerBarW * dangerLevel, dangerBarH);
+    ctx.fillStyle = 'rgba(255,255,255,0.3)';
+    ctx.font = `${fontSize(8)}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText(dangerLevel > 0.7 ? '⚠ HIGH' : dangerLevel > 0.4 ? 'MOD' : 'LOW', canvas.width / 2, dangerBarY + dangerBarH + 8);
+
     // Kills display
     ctx.fillStyle = 'rgba(0,0,0,0.4)';
-    ctx.fillRect(canvas.width / 2 - 25, padding + 28, 50, 18);
+    ctx.fillRect(canvas.width / 2 - 25, padding + 30, 50, 18);
     ctx.fillStyle = '#aaa';
-    ctx.font = '11px sans-serif';
+    ctx.font = `${fontSize(11)}px sans-serif`;
     ctx.textAlign = 'center';
-    ctx.fillText(`☠ ${totalKills}`, canvas.width / 2, padding + 40);
+    ctx.fillText(`☠ ${totalKills}`, canvas.width / 2, padding + 42);
 
     // Time warning text at 1:00, 2:00, 3:00
     const warningMin = Math.floor(timer / 60);
     if (warningMin > 0 && timer % 60 < 1) {
         ctx.save();
         ctx.fillStyle = '#ffd700';
-        ctx.font = 'bold 20px sans-serif';
+        ctx.font = `bold ${fontSize(20)}px sans-serif`;
         ctx.textAlign = 'center';
         ctx.globalAlpha = 0.8;
         ctx.fillText(`⚠ ${warningMin} minute${warningMin > 1 ? 's' : ''} survived! ⚠`, canvas.width / 2, canvas.height / 2);
@@ -842,7 +988,7 @@ function drawUI() {
     ctx.fillStyle = 'rgba(0,0,0,0.5)';
     ctx.fillRect(padding - 5, padding - 5, 80, 30);
     ctx.fillStyle = '#e74c3c';
-    ctx.font = 'bold 16px sans-serif';
+    ctx.font = `bold ${fontSize(16)}px sans-serif`;
     ctx.textAlign = 'left';
     ctx.fillText(`Lv.${player.level}`, padding + 5, padding + 18);
     ctx.shadowBlur = 0;
@@ -853,7 +999,7 @@ function drawUI() {
     ctx.fillStyle = 'rgba(0,0,0,0.5)';
     ctx.fillRect(padding - 5, canvas.height - 65, 60, 22);
     ctx.fillStyle = '#aaa';
-    ctx.font = '11px sans-serif';
+    ctx.font = `${fontSize(11)}px sans-serif`;
     ctx.textAlign = 'left';
     ctx.fillText(`Enemies: ${aliveCount}`, padding + 5, canvas.height - 50);
 
@@ -864,7 +1010,7 @@ function drawUI() {
     ctx.fillStyle = 'rgba(0,0,0,0.5)';
     ctx.fillRect(canvas.width - 110, padding - 5, 110, 25);
     ctx.fillStyle = '#ffd700';
-    ctx.font = 'bold 16px sans-serif';
+    ctx.font = `bold ${fontSize(16)}px sans-serif`;
     ctx.textAlign = 'right';
     ctx.fillText(`${score}`, canvas.width - 20, padding + 15);
     ctx.shadowBlur = 0;
@@ -902,17 +1048,17 @@ function drawUI() {
     // Regen indicator
     if (player.regenTimer >= 3) {
         ctx.fillStyle = '#4eff4e';
-        ctx.font = '10px sans-serif';
+        ctx.font = `${fontSize(10)}px sans-serif`;
         ctx.textAlign = 'left';
         ctx.fillText('💚', hpBarX - 24, hpBarY + 13);
     }
 
     ctx.fillStyle = '#fff';
-    ctx.font = '11px sans-serif';
+    ctx.font = `${fontSize(11)}px sans-serif`;
     ctx.textAlign = 'center';
     ctx.fillText(`${Math.floor(player.hp)}/${player.maxHealth}`, hpBarX + hpBarW / 2, hpBarY + 12);
     ctx.fillStyle = '#aaa';
-    ctx.font = '10px sans-serif';
+    ctx.font = `${fontSize(10)}px sans-serif`;
     ctx.textAlign = 'left';
     ctx.fillText('HP', hpBarX - 22, hpBarY + 12);
 
@@ -940,9 +1086,10 @@ function drawUI() {
         ctx.fillRect(xpBarX, xpBarY, xpBarW * xpRatio, xpBarH);
     }
 
-    // Weapon indicators with cooldown visual
+    // Weapon indicators with cooldown visual + tooltip on hover
     const weaponBarY = canvas.height - 55;
     let weaponStartX = canvas.width / 2 - (Object.keys(player.inventory).length * 35) / 2 + 15;
+    let hoveredWeapon = null;
     for (const [weaponId, level] of Object.entries(player.inventory)) {
         if (level === 0) continue;
         const def = WEAPON_DEFS[weaponId];
@@ -950,11 +1097,24 @@ function drawUI() {
         const wx = weaponStartX;
         const wy = weaponBarY;
 
+        // Check hover for tooltip (POLISH #22)
+        const isHovered = mouse.hoverX >= wx && mouse.hoverX <= wx + 30 && mouse.hoverY >= wy && mouse.hoverY <= wy + 30;
+        if (isHovered) hoveredWeapon = { def, level, wx, wy };
+
         // Background
-        ctx.fillStyle = 'rgba(0,0,0,0.5)';
+        ctx.fillStyle = isHovered ? 'rgba(255,255,255,0.15)' : 'rgba(0,0,0,0.5)';
         ctx.beginPath();
         ctx.roundRect(wx, wy, 30, 30, 5);
         ctx.fill();
+
+        // Hover glow
+        if (isHovered) {
+            ctx.strokeStyle = 'rgba(255,215,0,0.5)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.roundRect(wx - 1, wy - 1, 32, 32, 6);
+            ctx.stroke();
+        }
 
         // Cooldown overlay bar
         const weapon = player.weapons.find(w => w.id === def.id);
@@ -967,23 +1127,45 @@ function drawUI() {
         }
 
         // Emoji
-        ctx.font = '18px sans-serif';
+        ctx.font = `${fontSize(18)}px sans-serif`;
         ctx.textAlign = 'center';
         ctx.fillText(def.name.split(' ')[0], wx + 15, wy + 20);
 
         // Level
         ctx.fillStyle = '#f1c40f';
-        ctx.font = '8px sans-serif';
+        ctx.font = `${fontSize(8)}px sans-serif`;
         ctx.fillText(`Lv.${level}`, wx + 15, wy + 5);
 
         weaponStartX += 35;
     }
 
-    // World border indicators
-    const margin = 5;
-    ctx.strokeStyle = 'rgba(255,0,0,0.3)';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(margin, margin, canvas.width - margin * 2, canvas.height - margin * 2);
+    // Tooltip for hovered weapon
+    if (hoveredWeapon) {
+        const { def, wx, wy } = hoveredWeapon;
+        const tooltipX = wx - 5;
+        const tooltipY = wy - 70;
+        const tooltipW = 140;
+        const tooltipH = 55;
+        ctx.fillStyle = 'rgba(20,20,20,0.92)';
+        ctx.beginPath();
+        ctx.roundRect(tooltipX, tooltipY, tooltipW, tooltipH, 6);
+        ctx.fill();
+        ctx.strokeStyle = def.color || '#ffd700';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(tooltipX, tooltipY, tooltipW, tooltipH, 6);
+        ctx.stroke();
+        ctx.fillStyle = '#fff';
+        ctx.font = `bold ${fontSize(12)}px sans-serif`;
+        ctx.textAlign = 'left';
+        ctx.fillText(def.name, tooltipX + 8, tooltipY + 16);
+        ctx.fillStyle = '#aaa';
+        ctx.font = `${fontSize(10)}px sans-serif`;
+        ctx.fillText(def.desc, tooltipX + 8, tooltipY + 32);
+        ctx.fillStyle = def.color || '#ffd700';
+        ctx.font = `${fontSize(10)}px sans-serif`;
+        ctx.fillText(`DMG: ${Math.round(def.damage)} | CD: ${def.cooldown.toFixed(1)}s`, tooltipX + 8, tooltipY + 48);
+    }
 
     // Off-screen enemy arrows
     ctx.save();
@@ -1002,9 +1184,6 @@ function drawUI() {
 
         // Position arrow at the edge
         let ax, ay;
-        const edgeDist = 25;
-        const cos = Math.cos(angle);
-        const sin = Math.sin(angle);
 
         // Determine which edge to place the arrow on
         const dx = e.x - player.x;
@@ -1054,14 +1233,20 @@ function drawLevelUpScreen() {
     ctx.fillStyle = 'rgba(0,0,0,0.7)';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    // Title
+    // Title with pulsing glow (POLISH #39)
+    ctx.save();
+    const titleGlow = Math.sin(levelUpPulse) * 6 + 10;
+    ctx.shadowColor = '#ffd700';
+    ctx.shadowBlur = titleGlow;
     ctx.fillStyle = '#ffd700';
-    ctx.font = 'bold 36px sans-serif';
+    ctx.font = `bold ${fontSize(36)}px sans-serif`;
     ctx.textAlign = 'center';
     ctx.fillText('🎉 Level Up! 🎉', canvas.width / 2, canvas.height / 2 - 140);
+    ctx.shadowBlur = 0;
+    ctx.restore();
 
     ctx.fillStyle = '#fff';
-    ctx.font = '18px sans-serif';
+    ctx.font = `${fontSize(18)}px sans-serif`;
     ctx.fillText(`Choose your upgrade (Level ${player.level})`, canvas.width / 2, canvas.height / 2 - 105);
 
     // Options
@@ -1079,30 +1264,49 @@ function drawLevelUpScreen() {
 
         // Card background
         const isSelected = mouse.x >= x && mouse.x <= x + cardW && mouse.y >= y && mouse.y <= y + cardH;
+        // Hover glow behind card (POLISH #38)
+        if (isSelected) {
+            ctx.save();
+            ctx.shadowColor = '#ffd700';
+            ctx.shadowBlur = 8 + Math.sin(levelUpPulse * 2) * 4;
+            ctx.fillStyle = 'rgba(255,215,0,0.08)';
+            ctx.beginPath();
+            ctx.roundRect(x - 3, y - 3, cardW + 6, cardH + 6, 12);
+            ctx.fill();
+            ctx.shadowBlur = 0;
+            ctx.restore();
+        }
         ctx.fillStyle = isSelected ? 'rgba(255,255,255,0.15)' : 'rgba(255,255,255,0.08)';
         ctx.beginPath();
         ctx.roundRect(x, y, cardW, cardH, 10);
         ctx.fill();
 
-        ctx.strokeStyle = isSelected ? '#ffd700' : 'rgba(255,255,255,0.2)';
+        // Pulsing gold border on hover (POLISH #39)
+        const borderColor = isSelected
+            ? `rgba(255,215,0,${0.6 + Math.sin(levelUpPulse) * 0.4})`
+            : 'rgba(255,255,255,0.2)';
+        ctx.strokeStyle = borderColor;
         ctx.lineWidth = isSelected ? 2 : 1;
         ctx.stroke();
 
         // Option number
         ctx.fillStyle = '#888';
-        ctx.font = 'bold 14px sans-serif';
+        ctx.font = `bold ${fontSize(14)}px sans-serif`;
         ctx.textAlign = 'left';
         ctx.fillText(`${i + 1}`, x + 10, y + 22);
 
-        // Name
+        // Name (slightly larger on hover)
+        const nameScale = isSelected ? 1.05 : 1;
+        ctx.save();
+        ctx.font = `bold ${fontSize(15 * nameScale)}px sans-serif`;
         ctx.fillStyle = '#fff';
-        ctx.font = 'bold 15px sans-serif';
         ctx.textAlign = 'left';
         ctx.fillText(opt.name, x + 30, y + 22);
+        ctx.restore();
 
         // Desc
         ctx.fillStyle = '#aaa';
-        ctx.font = '12px sans-serif';
+        ctx.font = `${fontSize(12)}px sans-serif`;
         const lines = wrapText(opt.desc, cardW - 20);
         for (let j = 0; j < lines.length; j++) {
             ctx.fillText(lines[j], x + 10, y + 48 + j * 16);
@@ -1154,31 +1358,38 @@ function drawGameOver() {
 
     // Game over text
     ctx.fillStyle = '#e74c3c';
-    ctx.font = 'bold 48px sans-serif';
+    ctx.font = `bold ${fontSize(48)}px sans-serif`;
     ctx.textAlign = 'center';
     ctx.fillText('💀 Game Over 💀', canvas.width / 2, canvas.height / 2 - 80);
 
+    // Death cause (POLISH #19)
+    if (lastKillerType && ENEMY_TYPES[lastKillerType]) {
+        ctx.fillStyle = '#e57373';
+        ctx.font = `${fontSize(16)}px sans-serif`;
+        ctx.fillText(`Killed by: ${ENEMY_TYPES[lastKillerType].name}`, canvas.width / 2, canvas.height / 2 - 50);
+    }
+
     // Stats
     ctx.fillStyle = '#fff';
-    ctx.font = '22px sans-serif';
+    ctx.font = `${fontSize(22)}px sans-serif`;
     ctx.fillText(`Score: ${score}`, canvas.width / 2, canvas.height / 2 - 20);
 
     ctx.fillStyle = '#aaa';
-    ctx.font = '18px sans-serif';
+    ctx.font = `${fontSize(18)}px sans-serif`;
     ctx.fillText(`Level: ${player.level}  |  Time: ${formatTime(timer)}`, canvas.width / 2, canvas.height / 2 + 20);
 
     // Stats breakdown
     ctx.fillStyle = '#888';
-    ctx.font = '14px sans-serif';
+    ctx.font = `${fontSize(14)}px sans-serif`;
     const weaponStr = Object.entries(player.inventory)
-        .filter(([_, lvl]) => lvl > 0)
+        .filter(([, lvl]) => lvl > 0)
         .map(([id, lvl]) => `${WEAPON_DEFS[id]?.name || id} Lv.${lvl}`)
         .join(', ') || 'None';
     ctx.fillText(`Weapons: ${weaponStr}`, canvas.width / 2, canvas.height / 2 + 60);
 
     // Death details
     ctx.fillStyle = '#aaa';
-    ctx.font = '14px sans-serif';
+    ctx.font = `${fontSize(14)}px sans-serif`;
     ctx.textAlign = 'center';
     ctx.fillText(`Time: ${formatTime(timer)}`, canvas.width / 2, canvas.height / 2 + 100);
     ctx.fillText(`Level: ${player.level}`, canvas.width / 2, canvas.height / 2 + 118);
@@ -1188,7 +1399,7 @@ function drawGameOver() {
     const blink = Math.sin(menuPulse * 3) > 0;
     if (blink) {
         ctx.fillStyle = '#ffd700';
-        ctx.font = 'bold 20px sans-serif';
+        ctx.font = `bold ${fontSize(20)}px sans-serif`;
         ctx.fillText('Click to restart', canvas.width / 2, canvas.height / 2 + 170);
     }
 
@@ -1198,22 +1409,14 @@ function drawGameOver() {
 
     // High score + deaths
     ctx.fillStyle = '#ffd700';
-    ctx.font = 'bold 16px sans-serif';
+    ctx.font = `bold ${fontSize(16)}px sans-serif`;
     ctx.textAlign = 'center';
     ctx.fillText(`Best: ${highScore}`, canvas.width / 2, canvas.height / 2 + 190);
     ctx.fillStyle = '#aaa';
-    ctx.font = '13px sans-serif';
+    ctx.font = `${fontSize(13)}px sans-serif`;
     ctx.fillText(`Deaths: ${totalDeaths}`, canvas.width / 2, canvas.height / 2 + 212);
 }
 
 // Initialize and start
-canvas.width = Math.min(window.innerWidth - 40, 1200);
-canvas.height = Math.min(window.innerHeight - 40, 800);
 initGame();
 requestAnimationFrame(update);
-
-// Make canvas responsive
-window.addEventListener('resize', () => {
-    canvas.width = Math.min(window.innerWidth - 40, 1200);
-    canvas.height = Math.min(window.innerHeight - 40, 800);
-});

@@ -6,13 +6,9 @@ let showUpgradeScreen = false;
 export function generateUpgradeOptions(player) {
     availableUpgrades = [];
     const options = [];
-
-    // Count how many weapons player has
-    const weaponCount = Object.values(player.inventory).reduce((s, v) => s + (v > 0 ? 1 : 0), 0);
-
     // Add weapon upgrade options (level up existing weapons)
     const ownedWeapons = Object.entries(player.inventory)
-        .filter(([id, lvl]) => lvl > 0)
+        .filter(([, lvl]) => lvl > 0)
         .map(([id, lvl]) => ({ type: 'weapon', id, level: lvl }));
 
     if (ownedWeapons.length > 0) {
