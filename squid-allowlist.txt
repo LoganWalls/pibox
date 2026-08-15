@@ -1,0 +1,21 @@
+# Baseline egress allowlist. A leading dot matches the domain and all
+# subdomains. One-off additions go in squid-allowlist.local.txt via
+# ./allow-domain.sh, not here.
+
+# npm / pnpm / node
+.npmjs.org
+.npmjs.com
+.yarnpkg.com
+.nodejs.org
+
+# GitHub (api, codeload, raw/objects/gist content)
+.github.com
+.githubusercontent.com
+
+# Python
+.pypi.org
+.pythonhosted.org
+
+# Rust
+.crates.io
+.rust-lang.org

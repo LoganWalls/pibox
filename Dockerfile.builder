@@ -7,8 +7,9 @@ RUN mkdir -p /etc/nix && \
     echo "extra-trusted-public-keys = niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g=" >> /etc/nix/nix.conf
 
 WORKDIR /build
-COPY . /build
+COPY flake.nix flake.lock /build/
 
 RUN nix build .#dockerImage
 
-RUN mkdir -p /output && cp -L result /output/image.tar.gz
+FROM scratch AS export
+COPY --from=builder /build/result /image.tar.gz

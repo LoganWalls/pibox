@@ -5,6 +5,11 @@
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     flake-utils.url = "github:numtide/flake-utils";
     llm-agents.url = "github:numtide/llm-agents.nix";
+    # Skills baked into the image, pinned by rev like everything else.
+    superpowers = {
+      url = "github:obra/superpowers/b36e0829c6d0140e93cfef2ca599b1b07d4a7797";
+      flake = false;
+    };
   };
 
   outputs = {
@@ -12,10 +17,18 @@
     nixpkgs,
     flake-utils,
     llm-agents,
+    superpowers,
   }:
     flake-utils.lib.eachDefaultSystem (system: let
       pkgs = nixpkgs.legacyPackages.${system};
       pi = llm-agents.packages.${system}.pi;
+      # ~/.agents/skills is one of pi's global skill-discovery paths and,
+      # unlike ~/.pi, is not shadowed by a volume mount at runtime.
+      skills = pkgs.runCommand "pi-skills" {} ''
+        mkdir -p $out/root/.agents/skills
+        cp -r ${superpowers}/skills/systematic-debugging $out/root/.agents/skills/
+        cp -r ${superpowers}/skills/dispatching-parallel-agents $out/root/.agents/skills/
+      '';
     in {
       devShells.default = pkgs.mkShell {
         packages = with pkgs; [nodejs_22 pnpm ripgrep fd git pi];
@@ -48,6 +61,7 @@
           which
           cacert
           dockerTools.fakeNss
+          skills
         ];
 
         config = {

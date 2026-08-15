@@ -1,0 +1,80 @@
+# Long-lived sandbox infrastructure: two networks and three proxies.
+# `docker compose up -d --wait` is idempotent and recreates containers
+# whenever their config here (or a mounted file's path) changes.
+#
+# The agent container itself is NOT a service — it's interactive and
+# per-workspace, so run-agent.sh starts it with `docker run` on the
+# internal network.
+
+name: pi-sandbox
+
+networks:
+  sandbox:
+    name: pi-sandbox
+    internal: true
+  egress:
+    name: pi-egress
+
+# Hardening applied to every proxy container.
+x-hardening: &hardening
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges]
+  pids_limit: 128
+  mem_limit: 256m
+  memswap_limit: 256m
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+
+# Proxy images pinned by digest. To bump:
+#   docker pull <image:tag>
+#   docker inspect --format='{{index .RepoDigests 0}}' <image:tag>
+# Pinned 2026-05-09 against alpine/socat:latest and ubuntu/squid:latest.
+
+services:
+  # Forwards to the omlx server on the host: host.docker.internal resolves
+  # to the bridge gateway, which is reachable from the egress network. The
+  # fixed socat destination means only host port 1234 is exposed, nothing
+  # else on the host.
+  llm-proxy:
+    <<: *hardening
+    container_name: pi-llm-proxy
+    image: alpine/socat@sha256:a26f4bcee25ad4a4096ce91e596c0a2fffcbb51f7fd198dd87a5c86eae66f0e1
+    command: TCP-LISTEN:1234,fork,reuseaddr TCP:host.docker.internal:1234
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    networks: [egress, sandbox]
+
+  # Forwards to the tyranitar LLM box over the host's Tailscale interface.
+  tyr-proxy:
+    <<: *hardening
+    container_name: pi-tyranitar-proxy
+    image: alpine/socat@sha256:a26f4bcee25ad4a4096ce91e596c0a2fffcbb51f7fd198dd87a5c86eae66f0e1
+    command: TCP-LISTEN:8000,fork,reuseaddr TCP:tyranitar:8000
+    extra_hosts:
+      - tyranitar:100.102.242.29
+    networks: [egress, sandbox]
+
+  # Squid forward proxy: allowlisted domains only, with private/LAN/
+  # Tailscale/metadata IP ranges denied as a backstop (see squid.conf).
+  # After editing an allowlist: docker restart pi-http-proxy
+  web-proxy:
+    <<: *hardening
+    container_name: pi-http-proxy
+    image: ubuntu/squid@sha256:6a097f68bae708cedbabd6188d68c7e2e7a38cedd05a176e1cc0ba29e3bbe029
+    user: "13:13"
+    entrypoint: /usr/sbin/squid
+    command: ["-N"]
+    tmpfs:
+      - /var/spool/squid:size=64m,uid=13,gid=13
+      - /var/log/squid:size=16m,uid=13,gid=13
+      - /var/run:size=8m,uid=13,gid=13
+    volumes:
+      - ./squid.conf:/etc/squid/squid.conf:ro
+      - ./squid-allowlist.txt:/etc/squid/allowlist.txt:ro
+      - ./squid-allowlist.local.txt:/etc/squid/allowlist.local.txt:ro
+    networks: [egress, sandbox]

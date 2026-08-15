@@ -1,4 +1,5 @@
 .pi/
 .agents/
 **/node_modules
-
+squid-allowlist.local.txt
+image.tar.gz
