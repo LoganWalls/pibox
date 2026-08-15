@@ -19,3 +19,8 @@
 # Rust
 .crates.io
 .rust-lang.org
+
+# Nix — cache.nixos.org (substituters) and channels.nixos.org (the flake
+# registry nix fetches on the first flake command). Flake inputs themselves
+# come from GitHub, already allowed above.
+.nixos.org

@@ -26,14 +26,46 @@ LOCAL_ALLOWLIST="${SCRIPT_DIR}/squid-allowlist.local.txt"
 
 docker compose -f "${SCRIPT_DIR}/docker-compose.yml" up -d --wait
 
+# Shared pi config comes straight from the host's ~/.pi, so the same
+# settings/models/auth are loaded whether pi runs sandboxed or directly on
+# the host. Note this is necessarily read-write (pi writes auth.json,
+# run-history.jsonl, agent/npm/) — a hijacked agent could therefore edit
+# config that host pi later loads.
+PI_CONFIG="${HOME}/.pi"
+mkdir -p "$PI_CONFIG"
+
 # Per-workspace volumes keyed by the absolute path of $PWD: tool caches and
-# agent sessions stay isolated per project, while pi-state (settings/auth)
-# is shared. The sessions volume mounts over the sessions dir inside
-# pi-state so one hijacked workspace can't read another's history.
+# agent sessions stay isolated per project. The sessions volume mounts over
+# ~/.pi/agent/sessions so sandbox sessions never mix with the host's and
+# one hijacked workspace can't read another's history.
 WORKSPACE_HASH=$(printf '%s' "$PWD" | shasum -a 256 | cut -c1-12)
 TOOLS_VOLUME="pi-tools-${WORKSPACE_HASH}"
 SESSIONS_VOLUME="pi-sessions-${WORKSPACE_HASH}"
 
+# The nix store lives in a volume so the agent can `nix develop` against the
+# project's own flake. Docker only seeds a volume from the image on first use,
+# so the name is keyed to the image ID: rebuilding the base image gets a fresh
+# store that matches it, instead of /bin symlinks dangling into paths the old
+# volume never had. Prune stale ones with:
+#   docker volume ls -q --filter name=pi-nix- | xargs -r docker volume rm
+#
+# Unlike the tools and sessions volumes this one is shared across workspaces.
+# Store paths are input-addressed and nix trusts its own database, so a hijacked
+# agent in one project could plant a path another project later resolves to.
+# That's a smaller hole than the read-write ~/.pi mount above, and the
+# alternative is re-downloading a multi-GB store per project. Append
+# "-${WORKSPACE_HASH}" here if you'd rather pay that.
+IMAGE_ID=$(docker image inspect --format '{{.Id}}' "$PI_IMAGE" 2>/dev/null | cut -d: -f2 | cut -c1-12) || true
+if [ -z "${IMAGE_ID:-}" ]; then
+  echo "image ${PI_IMAGE} not found — run ${SCRIPT_DIR}/build.sh first" >&2
+  exit 1
+fi
+NIX_VOLUME="pi-nix-${IMAGE_ID}"
+
+# Note: nix builds from source under TMPDIR, and the /tmp tmpfs below counts
+# against --memory. Most things substitute from cache.nixos.org, but raise it
+# if a project's flake actually compiles something large.
+#
 # --dns 127.0.0.1: Docker's embedded DNS still resolves container names
 # (the proxies), but forwards external lookups to a dead upstream, closing
 # the DNS-exfiltration channel. Proxied tools never resolve locally — they
@@ -56,7 +88,7 @@ docker run -it --rm \
   -e XDG_CACHE_HOME=/root/.tools/xdg/cache \
   -e XDG_CONFIG_HOME=/root/.tools/xdg/config \
   -e PNPM_HOME=/root/.tools/pnpm-global \
-  -e PATH=/root/.tools/pnpm-global:/root/.tools/npm-global/bin:/bin:/usr/bin \
+  -e PATH=/root/.tools/pnpm-global:/root/.tools/npm-global/bin:/root/.tools/xdg/state/nix/profile/bin:/bin:/usr/bin \
   --read-only \
   --tmpfs /tmp:size=512m \
   --tmpfs /run:size=64m \
@@ -69,7 +101,8 @@ docker run -it --rm \
   --memory=8g --memory-swap=8g \
   --cpus=4 \
   -v "$PWD":/workspace:cached \
-  -v pi-state:/root/.pi \
+  -v "${NIX_VOLUME}":/nix \
+  -v "${PI_CONFIG}":/root/.pi \
   -v "${SESSIONS_VOLUME}":/root/.pi/agent/sessions \
   -v "${TOOLS_VOLUME}":/root/.tools \
   "$PI_IMAGE" "$@"

@@ -5,11 +5,6 @@
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     flake-utils.url = "github:numtide/flake-utils";
     llm-agents.url = "github:numtide/llm-agents.nix";
-    # Skills baked into the image, pinned by rev like everything else.
-    superpowers = {
-      url = "github:obra/superpowers/b36e0829c6d0140e93cfef2ca599b1b07d4a7797";
-      flake = false;
-    };
   };
 
   outputs = {
@@ -17,26 +12,46 @@
     nixpkgs,
     flake-utils,
     llm-agents,
-    superpowers,
   }:
     flake-utils.lib.eachDefaultSystem (system: let
       pkgs = nixpkgs.legacyPackages.${system};
       pi = llm-agents.packages.${system}.pi;
-      # ~/.agents/skills is one of pi's global skill-discovery paths and,
-      # unlike ~/.pi, is not shadowed by a volume mount at runtime.
-      skills = pkgs.runCommand "pi-skills" {} ''
-        mkdir -p $out/root/.agents/skills
-        cp -r ${superpowers}/skills/systematic-debugging $out/root/.agents/skills/
-        cp -r ${superpowers}/skills/dispatching-parallel-agents $out/root/.agents/skills/
-      '';
     in {
       devShells.default = pkgs.mkShell {
         packages = with pkgs; [nodejs_22 pnpm ripgrep fd git pi];
       };
 
-      packages.dockerImage = pkgs.dockerTools.buildLayeredImage {
-        name = "pi-frontend";
-        tag = "latest";
+      packages.dockerImage = let
+        # /nix is a named volume (see run-agent.sh). Docker seeds it from the
+        # image's /nix, so the store paths are all there but the database that
+        # marks them valid is not — without it nix would re-substitute its own
+        # closure on first use. Load the baked registration once per volume.
+        entrypoint = pkgs.writeShellScriptBin "pi-entrypoint" ''
+          set -e
+          if [ ! -e /nix/var/nix/db/db.sqlite ]; then
+            mkdir -p /nix/var/nix/db /nix/var/nix/profiles /nix/var/nix/gcroots /nix/var/nix/temproots
+            ${pkgs.nix}/bin/nix-store --load-db < /registration
+          fi
+          exec "$@"
+        '';
+
+        nixConf = pkgs.writeTextDir "etc/nix/nix.conf" ''
+          experimental-features = nix-command flakes
+
+          # No nixbld users and no CAP_SYS_ADMIN in the sandbox, so builds run
+          # single-user as root with nix's own sandbox off. The container is
+          # the sandbox here.
+          build-users-group =
+          sandbox = false
+
+          # $HOME is on the read-only image layer, so ~/.nix-profile can't be
+          # created. XDG state lives on the writable tools volume instead.
+          use-xdg-base-directories = true
+
+          # Egress goes through squid; be explicit about the CA rather than
+          # relying on nix picking up SSL_CERT_FILE.
+          ssl-cert-file = /etc/ssl/certs/ca-bundle.crt
+        '';
 
         contents = with pkgs; [
           neovim
@@ -46,6 +61,12 @@
 
           # The agent itself, no npm install needed
           pi
+
+          # Nix at runtime, so the agent can `nix develop` against whatever
+          # flake the mounted project brings with it.
+          nix
+          nixConf
+          entrypoint
 
           # Tools pi expects
           curl
@@ -61,19 +82,34 @@
           which
           cacert
           dockerTools.fakeNss
-          skills
         ];
 
-        config = {
-          Cmd = ["${pi}/bin/pi"];
-          WorkingDir = "/workspace";
-          Env = [
-            "PATH=/bin:/usr/bin"
-            "SSL_CERT_FILE=/etc/ssl/certs/ca-bundle.crt"
-            "NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-bundle.crt"
-            "HOME=/root"
-          ];
+        registration = pkgs.closureInfo {rootPaths = contents;};
+      in
+        pkgs.dockerTools.buildLayeredImage {
+          name = "pi-frontend";
+          tag = "latest";
+
+          inherit contents;
+
+          # A plain file in the image root, deliberately not a symlink into
+          # /nix: the entrypoint reads it before the store is usable.
+          extraCommands = ''
+            cp ${registration}/registration ./registration
+          '';
+
+          config = {
+            Entrypoint = ["${entrypoint}/bin/pi-entrypoint"];
+            Cmd = ["${pi}/bin/pi"];
+            WorkingDir = "/workspace";
+            Env = [
+              "PATH=/bin:/usr/bin"
+              "SSL_CERT_FILE=/etc/ssl/certs/ca-bundle.crt"
+              "NIX_SSL_CERT_FILE=/etc/ssl/certs/ca-bundle.crt"
+              "NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-bundle.crt"
+              "HOME=/root"
+            ];
+          };
         };
-      };
     });
 }
