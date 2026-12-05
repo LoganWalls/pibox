@@ -64,20 +64,23 @@ TOOLS_VOLUME="pi-tools-${WORKSPACE_HASH}"
 NIX_VOLUME="pi-nix-${IMAGE_ID}-${WORKSPACE_HASH}"
 
 # pi's config dir is the per-workspace CONFIG_VOLUME, not the host's ~/.pi.
-# Each launch refreshes models.json and settings.json in it from the host's
-# ~/.pi/agent, so that stays the place to edit them (changes made with
-# /settings inside the sandbox last only until the next launch). Everything
-# else pi keeps there — installed packages, extensions, trust decisions,
-# auth — lives only in this workspace's volume. The copy runs in a throwaway
-# container so the agent itself never sees the host directory.
+# Each launch overwrites models.json and settings.json in it with the host's
+# ~/.pi/agent copies, so that is the one place to edit them (changes made
+# inside the sandbox, with /settings or `pi install`, last only until the
+# next launch). Everything else pi keeps there — installed package files,
+# trust decisions, auth — lives only in this workspace's volume. The copy
+# runs in a throwaway container so the agent itself never sees the host
+# directory.
 #
-# Installed packages (npm/) are copied once, when the volume is new. pi
-# installs any package listed in settings.json that's missing, at its newest
-# version, and newer packages can require a newer pi than the image has
-# (pi-subagents 0.90 fails to load on pi 0.84). Seeding from the host's
-# npm/ keeps the versions known to work with this image. To change a
-# package for every workspace, edit ~/.pi/agent on the host, then delete
-# the pi-config-* volumes (they'll be re-seeded on the next launch).
+# The `packages` list in the host's settings.json is the base set of
+# packages for every workspace; manage it with pi-packages.sh. pi installs
+# each listed package that's missing when it starts, so adding a package to
+# the list is all it takes. pi-packages.sh pins each entry to a version
+# (npm:pi-subagents@0.90.0): pi installs exactly that version, and installs
+# the new one when the pin changes, so every workspace runs the same code.
+# Unpinned, pi installs whatever is newest on the day each workspace first
+# starts, and a newer package can require a newer pi than the image has
+# (pi-subagents 0.90 fails to load on pi 0.84).
 PI_TEMPLATE="${HOME}/.pi/agent"
 mkdir -p "$PI_TEMPLATE"
 docker run --rm --network none --read-only --cap-drop=ALL \
@@ -88,8 +91,7 @@ docker run --rm --network none --read-only --cap-drop=ALL \
     set -e
     for f in models.json settings.json; do
       if [ -f "/src/$f" ]; then cp "/src/$f" "/dst/$f"; fi
-    done
-    if [ -d /src/npm ] && [ ! -e /dst/npm ]; then cp -R /src/npm /dst/npm; fi'
+    done'
 
 # One internal network per workspace, with the three proxies attached.
 # Docker lets every container on a network reach every other one, so a

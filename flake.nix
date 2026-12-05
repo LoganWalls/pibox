@@ -16,6 +16,7 @@
     flake-utils.lib.eachDefaultSystem (system: let
       pkgs = nixpkgs.legacyPackages.${system};
       pi = llm-agents.packages.${system}.pi;
+      agent-browser = llm-agents.packages.${system}.agent-browser;
     in {
       devShells.default = pkgs.mkShell {
         packages = with pkgs; [nodejs_22 pnpm ripgrep fd git pi];
@@ -61,6 +62,8 @@
 
           # The agent itself, no npm install needed
           pi
+          # Pi extras
+          agent-browser
 
           # Nix at runtime, so the agent can `nix develop` against whatever
           # flake the mounted project brings with it.
