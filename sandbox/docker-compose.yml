@@ -3,16 +3,19 @@
 # whenever their config here (or a mounted file's path) changes.
 #
 # The agent container itself is NOT a service — it's interactive and
-# per-workspace. run-agent.sh creates an internal network for each
-# workspace, attaches the three proxies to it, and starts the agent there
-# with `docker run`. Separate networks keep agents in different projects
-# from reaching each other while both are running.
+# per-folder. pb creates an internal network for each project folder,
+# attaches the three proxies to it, and starts the agent there with
+# `docker run`. Separate networks keep agents in different projects from
+# reaching each other while both are running.
+#
+# Run it through pb (pb stop, or any launch), which sets
+# PIBOX_ALLOWED_DOMAINS to the extra-domains file in ~/.config/pibox.
 
-name: pi-sandbox
+name: pibox
 
 networks:
   egress:
-    name: pi-egress
+    name: pibox-egress
 
 # Hardening applied to every proxy container.
 x-hardening: &hardening
@@ -41,7 +44,7 @@ services:
   # else on the host.
   llm-proxy:
     <<: *hardening
-    container_name: pi-llm-proxy
+    container_name: pibox-llm-proxy
     image: alpine/socat@sha256:a26f4bcee25ad4a4096ce91e596c0a2fffcbb51f7fd198dd87a5c86eae66f0e1
     command: TCP-LISTEN:1234,fork,reuseaddr TCP:host.docker.internal:1234
     extra_hosts:
@@ -49,23 +52,23 @@ services:
     networks: [egress]
 
   # Forwards to the tyranitar LLM box over the host's Tailscale interface.
-  # run-agent.sh attaches this container to each workspace network with the
-  # alias `tyranitar`, so the host's ~/.pi models.json baseUrl
-  # (http://tyranitar:8000/v1) resolves here unchanged, and the same config
-  # works on the host (via MagicDNS) and in the sandbox.
+  # pb attaches this container to each folder's network with the alias
+  # `tyranitar`, so models.json's baseUrl (http://tyranitar:8000/v1)
+  # resolves here unchanged.
   tyr-proxy:
     <<: *hardening
-    container_name: pi-tyranitar-proxy
+    container_name: pibox-tyranitar-proxy
     image: alpine/socat@sha256:a26f4bcee25ad4a4096ce91e596c0a2fffcbb51f7fd198dd87a5c86eae66f0e1
     command: TCP-LISTEN:8000,fork,reuseaddr TCP:100.102.242.29:8000
     networks: [egress]
 
   # Squid forward proxy: allowlisted domains only, with private/LAN/
   # Tailscale/metadata IP ranges denied as a backstop (see squid.conf).
-  # After editing an allowlist: docker restart pi-http-proxy
+  # pb allow restarts it after changing the extra domains; after editing
+  # squid-allowlist.txt, run `docker restart pibox-http-proxy`.
   web-proxy:
     <<: *hardening
-    container_name: pi-http-proxy
+    container_name: pibox-http-proxy
     image: ubuntu/squid@sha256:6a097f68bae708cedbabd6188d68c7e2e7a38cedd05a176e1cc0ba29e3bbe029
     user: "13:13"
     entrypoint: /usr/sbin/squid
@@ -77,5 +80,5 @@ services:
     volumes:
       - ./squid.conf:/etc/squid/squid.conf:ro
       - ./squid-allowlist.txt:/etc/squid/allowlist.txt:ro
-      - ./squid-allowlist.local.txt:/etc/squid/allowlist.local.txt:ro
+      - ${PIBOX_ALLOWED_DOMAINS:?run this through pb}:/etc/squid/allowed-domains.txt:ro
     networks: [egress]

@@ -1,5 +1,5 @@
 {
-  description = "Frontend dev container with pi agent";
+  description = "pibox: the pi coding agent in a sandbox container";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -23,11 +23,11 @@
       };
 
       packages.dockerImage = let
-        # /nix is a named volume (see run-agent.sh). Docker seeds it from the
+        # /nix is a named volume (see pb). Docker seeds it from the
         # image's /nix, so the store paths are all there but the database that
         # marks them valid is not — without it nix would re-substitute its own
         # closure on first use. Load the baked registration once per volume.
-        entrypoint = pkgs.writeShellScriptBin "pi-entrypoint" ''
+        entrypoint = pkgs.writeShellScriptBin "pibox-entrypoint" ''
           set -e
           if [ ! -e /nix/var/nix/db/db.sqlite ]; then
             mkdir -p /nix/var/nix/db /nix/var/nix/profiles /nix/var/nix/gcroots /nix/var/nix/temproots
@@ -92,7 +92,7 @@
         registration = pkgs.closureInfo {rootPaths = contents;};
       in
         pkgs.dockerTools.buildLayeredImage {
-          name = "pi-frontend";
+          name = "pibox";
           tag = "latest";
 
           inherit contents;
@@ -104,7 +104,7 @@
           '';
 
           config = {
-            Entrypoint = ["${entrypoint}/bin/pi-entrypoint"];
+            Entrypoint = ["${entrypoint}/bin/pibox-entrypoint"];
             Cmd = ["${pi}/bin/pi"];
             WorkingDir = "/workspace";
             Env = [

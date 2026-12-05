@@ -1,6 +1,6 @@
 # Baseline egress allowlist. A leading dot matches the domain and all
-# subdomains. One-off additions go in squid-allowlist.local.txt via
-# ./allow-domain.sh, not here.
+# subdomains. One-off additions go in ~/.config/pibox/allowed-domains.txt
+# via `pb allow`, not here.
 
 # npm / pnpm / node
 .npmjs.org
