@@ -1,17 +1,16 @@
-# Long-lived sandbox infrastructure: two networks and three proxies.
+# Long-lived sandbox infrastructure: an egress network and three proxies.
 # `docker compose up -d --wait` is idempotent and recreates containers
 # whenever their config here (or a mounted file's path) changes.
 #
 # The agent container itself is NOT a service — it's interactive and
-# per-workspace, so run-agent.sh starts it with `docker run` on the
-# internal network.
+# per-workspace. run-agent.sh creates an internal network for each
+# workspace, attaches the three proxies to it, and starts the agent there
+# with `docker run`. Separate networks keep agents in different projects
+# from reaching each other while both are running.
 
 name: pi-sandbox
 
 networks:
-  sandbox:
-    name: pi-sandbox
-    internal: true
   egress:
     name: pi-egress
 
@@ -47,17 +46,19 @@ services:
     command: TCP-LISTEN:1234,fork,reuseaddr TCP:host.docker.internal:1234
     extra_hosts:
       - host.docker.internal:host-gateway
-    networks: [egress, sandbox]
+    networks: [egress]
 
   # Forwards to the tyranitar LLM box over the host's Tailscale interface.
+  # run-agent.sh attaches this container to each workspace network with the
+  # alias `tyranitar`, so the host's ~/.pi models.json baseUrl
+  # (http://tyranitar:8000/v1) resolves here unchanged, and the same config
+  # works on the host (via MagicDNS) and in the sandbox.
   tyr-proxy:
     <<: *hardening
     container_name: pi-tyranitar-proxy
     image: alpine/socat@sha256:a26f4bcee25ad4a4096ce91e596c0a2fffcbb51f7fd198dd87a5c86eae66f0e1
-    command: TCP-LISTEN:8000,fork,reuseaddr TCP:tyranitar:8000
-    extra_hosts:
-      - tyranitar:100.102.242.29
-    networks: [egress, sandbox]
+    command: TCP-LISTEN:8000,fork,reuseaddr TCP:100.102.242.29:8000
+    networks: [egress]
 
   # Squid forward proxy: allowlisted domains only, with private/LAN/
   # Tailscale/metadata IP ranges denied as a backstop (see squid.conf).
@@ -77,4 +78,4 @@ services:
       - ./squid.conf:/etc/squid/squid.conf:ro
       - ./squid-allowlist.txt:/etc/squid/allowlist.txt:ro
       - ./squid-allowlist.local.txt:/etc/squid/allowlist.local.txt:ro
-    networks: [egress, sandbox]
+    networks: [egress]

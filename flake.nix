@@ -82,6 +82,8 @@
           which
           cacert
           dockerTools.fakeNss
+          python3
+          perl
         ];
 
         registration = pkgs.closureInfo {rootPaths = contents;};

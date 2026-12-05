@@ -8,17 +8,24 @@
 .yarnpkg.com
 .nodejs.org
 
-# GitHub (api, codeload, raw/objects/gist content)
+# GitHub (api, codeload, raw/objects/gist content). .github.io is GitHub
+# Pages, where many crates host their book/guide — multi-tenant, but it's
+# static GET-only hosting whose owners get no access logs, and arbitrary
+# attacker content is already reachable via .githubusercontent.com.
 .github.com
 .githubusercontent.com
+.github.io
 
 # Python
 .pypi.org
 .pythonhosted.org
 
-# Rust
+# Rust — crates.io for fetches, docs.rs for per-crate API docs (pages serve
+# their own css/fonts/search-index off /-/rustdoc.static, so no second host
+# needed). doc.rust-lang.org (std docs) is under .rust-lang.org already.
 .crates.io
 .rust-lang.org
+.docs.rs
 
 # Nix — cache.nixos.org (substituters) and channels.nixos.org (the flake
 # registry nix fetches on the first flake command). Flake inputs themselves
