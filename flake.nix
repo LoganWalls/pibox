@@ -66,11 +66,30 @@
           }} $out/etc/fonts/fonts.conf
         '';
 
+        # Programs built for ordinary Linux distributions start through the
+        # glibc loader at a fixed path (/lib/ld-linux-aarch64.so.1, or
+        # /lib64/ld-linux-x86-64.so.2 on x86_64), which a nix image doesn't
+        # have, so they fail with "required file not found". pnpm is one:
+        # when a project's package.json asks for a pnpm version other than
+        # the image's (`pnpm init` writes one), pnpm downloads that version
+        # and, from pnpm 11 on, that is such a program. Put nix's own glibc
+        # loader at the fixed path. It finds glibc's libraries and libgcc,
+        # which is all pnpm needs.
+        ldso = let
+          loader = pkgs.stdenv.cc.bintools.dynamicLinker;
+          libDir = pkgs.stdenv.hostPlatform.libDir;
+        in
+          pkgs.runCommand "pibox-ldso" {} ''
+            mkdir -p $out/${libDir}
+            ln -s ${loader} $out/${libDir}/${baseNameOf loader}
+          '';
+
         contents = with pkgs; [
           neovim
           # Frontend runtime
           nodejs_latest
           pnpm
+          ldso
 
           # The agent itself, no npm install needed
           pi
