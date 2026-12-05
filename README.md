@@ -57,9 +57,17 @@ Everything you edit lives in `~/.config/pibox`:
   tyranitar's port 8000). Outside DNS names don't resolve inside.
 - **Files.** The container is read-only apart from the project folder
   (`/workspace`), a few small temporary folders, and four Docker volumes per
-  folder: pi's config, pi's sessions, tool caches, and a nix store (so the
-  agent can `nix develop` against the project's flake). Nothing writable is
-  shared between folders.
+  folder: pi's config, pi's sessions, tool caches and browser profiles, and a
+  nix store (so the agent can `nix develop` against the project's flake).
+  Nothing writable is shared between folders.
+- **Two sandboxes in one folder.** Running `pb` twice in the same folder
+  works: both sandboxes use that folder's network and volumes. They also
+  share one browser profile, so don't let both use `agent_browser` at the
+  same time. Every sandbox has the hostname `pibox` (so Chrome can reclaim
+  its profile lock after a sandbox is killed), and Chrome may then take the
+  lock from a browser that is still running in the other sandbox. Two
+  browsers writing to one profile can corrupt it. This case hasn't been
+  tested.
 - **Self-protection.** `pb` refuses to run in a folder that contains, or is
   inside, this repo or `~/.config/pibox`, so an agent can't rewrite its own
   sandbox.

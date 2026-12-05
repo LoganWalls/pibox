@@ -54,6 +54,18 @@
           ssl-cert-file = /etc/ssl/certs/ca-bundle.crt
         '';
 
+        # Chromium, which agent-browser drives, can't lay out any text
+        # without fonts: it fails on every page but a blank one. Fontconfig
+        # reads its config from /etc/fonts. Liberation has the same metrics
+        # as Arial, Times and Courier, so pages lay out as they would on a
+        # desktop.
+        fontsConf = pkgs.runCommand "pibox-fonts-conf" {} ''
+          mkdir -p $out/etc/fonts
+          ln -s ${pkgs.makeFontsConf {
+            fontDirectories = [pkgs.dejavu_fonts pkgs.liberation_ttf];
+          }} $out/etc/fonts/fonts.conf
+        '';
+
         contents = with pkgs; [
           neovim
           # Frontend runtime
@@ -64,6 +76,7 @@
           pi
           # Pi extras
           agent-browser
+          fontsConf
 
           # Nix at runtime, so the agent can `nix develop` against whatever
           # flake the mounted project brings with it.

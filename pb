@@ -523,10 +523,26 @@ EOF
   # it to libcurl's env-var parsing; mostly redundant with http_proxy, but
   # it's what cargo documents.
   #
+  # agent_browser (the pi-agent-browser-native package) keeps its Chrome
+  # profiles, and with them the browser's logins, under ~/.pi/agent-browser
+  # by default, on the read-only rootfs. PI_AGENT_BROWSER_PROFILE_ROOT moves
+  # them to the tools volume, so they last across runs like the other tool
+  # state. The agent-browser binary it drives puts its sockets and lock
+  # files in ~/.agent-browser, a tmpfs below: none of it should outlive the
+  # container.
+  #
+  # --hostname: Chrome locks a profile with a SingletonLock link to
+  # "<hostname>-<pid>". Killing the container (as quitting pi does) leaves
+  # the link behind, and Chrome refuses a profile locked on another host,
+  # which Docker's default hostname (the container ID) always is. With a
+  # fixed hostname, Chrome finds no Chrome running under the old pid and
+  # takes the lock back.
+  #
   # The pibox.workspace label lets pb status and pb stop find running
   # sandboxes.
   docker run "${tty[@]}" --rm \
     --init \
+    --hostname pibox \
     --label "pibox.workspace=${WORKSPACE}" \
     --network "$NETWORK" \
     --dns 127.0.0.1 \
@@ -547,6 +563,7 @@ EOF
     -e CARGO_HOME=/root/.tools/cargo \
     -e RUSTUP_HOME=/root/.tools/rustup \
     -e CARGO_HTTP_PROXY="$web" \
+    -e PI_AGENT_BROWSER_PROFILE_ROOT=/root/.tools/agent-browser \
     -e PATH=/root/.tools/pnpm-global:/root/.tools/npm-global/bin:/root/.tools/cargo/bin:/root/.tools/xdg/state/nix/profile/bin:/bin:/usr/bin \
     --read-only \
     --tmpfs /tmp:size=512m \
@@ -554,6 +571,7 @@ EOF
     --tmpfs /root/.local:size=64m \
     --tmpfs /root/.cache:size=64m \
     --tmpfs /root/.config:size=16m \
+    --tmpfs /root/.agent-browser:size=16m \
     --cap-drop=ALL \
     --security-opt=no-new-privileges \
     --pids-limit=512 \
