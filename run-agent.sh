@@ -72,6 +72,13 @@ NIX_VOLUME="pi-nix-${IMAGE_ID}-${WORKSPACE_HASH}"
 # runs in a throwaway container so the agent itself never sees the host
 # directory.
 #
+# Two settings survive the overwrite: lastChangelogVersion and
+# extensionChangelogVersions, where pi records which changelogs (its own and
+# each package's) it has already shown. Resetting the first would show the
+# same "What's New" on every launch; resetting the second would make every
+# package look new, so pi would never show a package's changelog after an
+# upgrade. Kept, each workspace shows each changelog once, as pi intends.
+#
 # The `packages` list in the host's settings.json is the base set of
 # packages for every workspace; manage it with pi-packages.sh. pi installs
 # each listed package that's missing when it starts, so adding a package to
@@ -83,15 +90,30 @@ NIX_VOLUME="pi-nix-${IMAGE_ID}-${WORKSPACE_HASH}"
 # (pi-subagents 0.90 fails to load on pi 0.84).
 PI_TEMPLATE="${HOME}/.pi/agent"
 mkdir -p "$PI_TEMPLATE"
-docker run --rm --network none --read-only --cap-drop=ALL \
+docker run --rm -i --network none --read-only --cap-drop=ALL \
   --security-opt=no-new-privileges \
   -v "${PI_TEMPLATE}":/src:ro \
   -v "${CONFIG_VOLUME}":/dst \
-  --entrypoint /bin/sh "$PI_IMAGE" -c '
-    set -e
-    for f in models.json settings.json; do
-      if [ -f "/src/$f" ]; then cp "/src/$f" "/dst/$f"; fi
-    done'
+  --entrypoint node "$PI_IMAGE" - <<'EOF'
+const fs = require("fs");
+const read = (path) => (fs.existsSync(path) ? fs.readFileSync(path, "utf8") : null);
+
+const models = read("/src/models.json");
+if (models !== null) fs.writeFileSync("/dst/models.json", models);
+
+const hostSettings = read("/src/settings.json");
+if (hostSettings !== null) {
+  const settings = JSON.parse(hostSettings);
+  let workspace = {};
+  try {
+    workspace = JSON.parse(read("/dst/settings.json")) ?? {};
+  } catch {} // no settings.json in the volume yet, or the agent broke it
+  for (const key of ["lastChangelogVersion", "extensionChangelogVersions"]) {
+    if (workspace[key] !== undefined) settings[key] = workspace[key];
+  }
+  fs.writeFileSync("/dst/settings.json", JSON.stringify(settings, null, 2) + "\n");
+}
+EOF
 
 # One internal network per workspace, with the three proxies attached.
 # Docker lets every container on a network reach every other one, so a

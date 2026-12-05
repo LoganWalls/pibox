@@ -19,7 +19,7 @@
       agent-browser = llm-agents.packages.${system}.agent-browser;
     in {
       devShells.default = pkgs.mkShell {
-        packages = with pkgs; [nodejs_22 pnpm ripgrep fd git pi];
+        packages = with pkgs; [nodejs_latest pnpm ripgrep fd git pi];
       };
 
       packages.dockerImage = let
@@ -57,7 +57,7 @@
         contents = with pkgs; [
           neovim
           # Frontend runtime
-          nodejs_22
+          nodejs_latest
           pnpm
 
           # The agent itself, no npm install needed
